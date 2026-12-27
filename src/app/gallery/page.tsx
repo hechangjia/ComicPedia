@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useMemo, useCallback, memo } from "react";
 import Link from "next/link";
-import { getAllComics } from "@/lib/client/db";
+import { deleteComicsByIds, getAllComics } from "@/lib/client/db";
 import { useListCache } from "@/stores/listCache";
 import { useWindowVirtualizer } from "@tanstack/react-virtual";
 import { GenerateTask, ComicPanel, ComicStyle } from "@/lib/types";
@@ -16,6 +16,7 @@ import GalleryFilters, { GalleryFilterValues, DEFAULT_FILTERS } from "@/componen
 import TimelineView from "@/components/gallery/TimelineView";
 import SeriesView from "@/components/gallery/SeriesView";
 import { ChevronLeft, Image as ImageIcon, Layers, LayoutGrid, List } from "lucide-react";
+import { matchesGalleryContentType } from "@/lib/galleryFilters";
 
 
 /** 从 STYLE_DESCRIPTIONS 提取简短中文名称 */
@@ -35,6 +36,7 @@ export default function GalleryPage() {
   const [hasMore, setHasMore] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [sortBy, setSortBy] = useState<SortBy>("newest");
   const [lightboxTask, setLightboxTask] = useState<GenerateTask | null>(null);
   const [lightboxPanelIndex, setLightboxPanelIndex] = useState(0);
@@ -50,6 +52,7 @@ export default function GalleryPage() {
   const loadGallery = useCallback(async (page: number) => {
     try {
       setLoading(true);
+      setLoadError(null);
       const result = await getAllComics(page, 100);
       if (page === 1) {
         setAllTasks(result.items);
@@ -65,6 +68,7 @@ export default function GalleryPage() {
       setCurrentPage(page);
     } catch (e) {
       console.error("Load gallery failed:", e);
+      setLoadError("作品库加载失败，请检查服务状态后重试");
     } finally {
       setLoading(false);
     }
@@ -165,12 +169,7 @@ export default function GalleryPage() {
     if (filters.contentType !== "all") {
       result = result.filter((t) => {
         // Try to infer content type from generationConfig or script
-        const cfg = t.generationConfig;
-        // No direct contentType on task — check generationConfig or fallback
-        // The task doesn't store contentType directly, so we match on script topic patterns
-        // For now: we check if the task's script has metadata matching the type
-        // This is a best-effort filter
-        return true; // content type filtering needs task-level contentType field
+        return matchesGalleryContentType(t, filters.contentType);
       });
     }
 
@@ -324,16 +323,14 @@ export default function GalleryPage() {
 
     setBatchDeleting(true);
     try {
-      await Promise.all(
-        Array.from(selectedIds).map((id) =>
-          fetch(`/api/tasks/${id}`, { method: "DELETE" })
-        )
-      );
+      await deleteComicsByIds(Array.from(selectedIds));
       setAllTasks((prev) => prev.filter((t) => !selectedIds.has(t.id)));
       setSelectedIds(new Set());
       setBatchMode(false);
+      setLoadError(null);
     } catch (e) {
       console.error("Batch delete failed:", e);
+      setLoadError("删除失败，作品仍保留在当前列表，请稍后重试");
     } finally {
       setBatchDeleting(false);
     }
@@ -350,11 +347,12 @@ export default function GalleryPage() {
     );
 
     try {
-      await fetch(`/api/tasks/${taskId}`, {
+      const response = await fetch(`/api/tasks/${taskId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ favorited: newFav }),
       });
+      if (!response.ok) throw new Error(`PATCH failed: ${response.status}`);
     } catch {
       // Revert on failure
       setAllTasks((prev) =>
@@ -455,6 +453,13 @@ export default function GalleryPage() {
         </div>
       </div>
 
+      {loadError && (
+        <div className="rounded-lg border border-error/30 bg-error/5 px-4 py-3 text-sm text-error flex items-center justify-between gap-3" role="alert">
+          <span>{loadError}</span>
+          <button type="button" className="underline font-medium" onClick={() => loadGallery(1)}>重试</button>
+        </div>
+      )}
+
       {/* Filters */}
       {completedTasks.length > 0 && (
         <GalleryFilters
@@ -540,7 +545,7 @@ export default function GalleryPage() {
       )}
 
       {/* 空状态 */}
-      {filteredTasks.length === 0 && (
+      {!loading && !loadError && filteredTasks.length === 0 && (
         <div className="text-center py-20 space-y-4">
           <div className="w-20 h-20 mx-auto rounded-full bg-muted flex items-center justify-center">
             <ImageIcon className="w-10 h-10 text-muted-foreground" strokeWidth={1.5} />
@@ -646,7 +651,7 @@ export default function GalleryPage() {
       </SectionErrorBoundary>
 
       {/* 加载更多 */}
-      {hasMore && filteredTasks.length > 0 && (
+      {hasMore && (
         <div className="flex justify-center pt-4">
           <button
             onClick={loadMore}

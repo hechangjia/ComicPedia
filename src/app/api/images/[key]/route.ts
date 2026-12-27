@@ -21,11 +21,14 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
     const { key } = await params;
     const decodedKey = decodeURIComponent(key);
 
-    // Mutable keys must revalidate, immutable keys can be long-cached.
-    const isMutable = isMutableImageKey(decodedKey);
-    const cacheControl = isMutable
-      ? "public, max-age=0, must-revalidate"
-      : "public, max-age=31536000, immutable";
+    // Authenticated artwork must stay out of shared and offline caches.
+    const authConfigured = Boolean(process.env.COMICPEDIA_AUTH_USER || process.env.COMICPEDIA_AUTH_PASSWORD);
+    const cacheControl = authConfigured
+      ? "private, no-store"
+      : isMutableImageKey(decodedKey)
+        ? "public, max-age=0, must-revalidate"
+        : "public, max-age=31536000, immutable";
+    const headers = { "Cache-Control": cacheControl, Vary: "Accept" };
 
     // 优先从 images 表查路径
     const filePath = getImagePath(decodedKey);
@@ -36,7 +39,9 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
       if (accept.includes("application/json")) {
         const base64 = readImageAsBase64(filePath);
         if (base64) {
-          return NextResponse.json({ imageUrl: base64 });
+          return NextResponse.json({ imageUrl: base64 }, {
+            headers: { "Cache-Control": "private, no-store", Vary: "Accept" },
+          });
         }
       }
 
@@ -54,7 +59,7 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
       return new NextResponse(buffer, {
         headers: {
           "Content-Type": mime,
-          "Cache-Control": cacheControl,
+          ...headers,
         },
       });
     }
@@ -69,7 +74,7 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
     return new NextResponse(buffer, {
       headers: {
         "Content-Type": found.mime,
-        "Cache-Control": cacheControl,
+        ...headers,
       },
     });
   } catch (error) {

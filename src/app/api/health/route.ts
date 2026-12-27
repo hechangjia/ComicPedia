@@ -9,5 +9,5 @@ export async function GET() {
     status: "ok",
     uptime: process.uptime(),
     timestamp: new Date().toISOString(),
-  });
+  }, { headers: { "Cache-Control": "no-store" } });
 }

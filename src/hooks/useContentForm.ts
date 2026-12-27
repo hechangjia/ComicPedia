@@ -41,6 +41,10 @@ export interface ContentFormConfig {
   maxPanelCount?: number;
   /** 主输入为空时的验证提示文案 */
   emptyInputMessage: string;
+  /** Optional series association supplied by the creation route. */
+  seriesId?: string;
+  /** Style seeded by a series or a template. */
+  initialStyle?: ComicStyle;
 }
 
 /** useContentForm 返回的共享状态和方法 */
@@ -140,7 +144,7 @@ export function useContentForm(
   const submissionPending = useRef(false);
 
   // 共享状态
-  const [style, setStyle] = useState<ComicStyle>(config.defaultStyle);
+  const [style, setStyle] = useState<ComicStyle>(config.initialStyle ?? config.defaultStyle);
   const [panelCount, setPanelCount] = useState<number | null>(null);
   const [customPanelCount, setCustomPanelCount] = useState("");
   const [isLoading, setIsLoading] = useState(false);
@@ -165,19 +169,18 @@ export function useContentForm(
   const [selectedCharacterIds, setSelectedCharacterIds] = useState<string[]>([]);
 
   // ---- 草稿自动保存/恢复 ----
-  const DRAFT_KEY = `comicpedia_draft_${config.contentType}`;
-  const draftInitialized = useRef(false);
+  const DRAFT_KEY = config.seriesId
+    ? `comicpedia_draft_${config.contentType}_series_${encodeURIComponent(config.seriesId)}`
+    : `comicpedia_draft_${config.contentType}`;
 
-  // 恢复草稿（仅首次挂载）
+  // 恢复草稿
   useEffect(() => {
-    if (draftInitialized.current) return;
-    draftInitialized.current = true;
     try {
       const raw = localStorage.getItem(DRAFT_KEY);
       if (!raw) return;
       const draft = JSON.parse(raw);
       const timer = setTimeout(() => {
-        if (draft.style) setStyle(draft.style);
+        if (!config.initialStyle && draft.style) setStyle(draft.style);
         if (draft.panelCount !== undefined) setPanelCount(draft.panelCount);
         if (draft.quality) setQuality(draft.quality);
         if (draft.difficulty) setDifficulty(draft.difficulty);
@@ -187,7 +190,7 @@ export function useContentForm(
     } catch {
       // 草稿损坏，忽略
     }
-  }, [DRAFT_KEY]);
+  }, [DRAFT_KEY, config.initialStyle]);
 
   // 保存草稿（节流 1 秒）
   const draftTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -245,9 +248,9 @@ export function useContentForm(
       }
     } else {
       // Reset to default style when all characters are deselected
-      setStyle(config.defaultStyle);
+      setStyle(config.initialStyle ?? config.defaultStyle);
     }
-  }, [config.defaultStyle]);
+  }, [config.defaultStyle, config.initialStyle]);
 
   const handleAIGenerateReference = useCallback(async () => {
     const inputText = getInputText();
@@ -402,6 +405,7 @@ export function useContentForm(
         topic: inputText,
         style,
         contentType: config.contentType,
+        seriesId: config.seriesId,
         quality,
         difficulty,
         allowGuideCharacter,
@@ -442,6 +446,7 @@ export function useContentForm(
     clearDraft,
     config.contentType,
     config.emptyInputMessage,
+    config.seriesId,
     preflightInput,
     controlMode,
     allowGuideCharacter,

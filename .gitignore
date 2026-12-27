@@ -28,6 +28,9 @@ public/reference/
 # Testing & coverage
 coverage/
 .nyc_output/
+test-results/
+playwright-report/
+blob-report/
 
 # Build & packaging artifacts
 *.tar.gz

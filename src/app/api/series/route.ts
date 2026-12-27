@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAllSeriesList, upsertSeries } from "@/lib/server/db";
 import type { Series } from "@/lib/series";
+import { isJsonObject, parseJsonObject, validateSeriesSnapshot } from "@/lib/server/requestValidation";
 
 /** GET /api/series — 获取所有连载 */
 export async function GET() {
@@ -19,8 +20,12 @@ export async function GET() {
 /** POST /api/series — 创建/同步连载 */
 export async function POST(request: NextRequest) {
   try {
-    const body = await request.json();
-    const series = body.series as Series;
+    const parsedBody = await parseJsonObject(request);
+    if ("error" in parsedBody) return NextResponse.json({ error: parsedBody.error }, { status: 400 });
+    if (!isJsonObject(parsedBody.body.series)) {
+      return NextResponse.json({ error: "series 必须是 JSON 对象" }, { status: 400 });
+    }
+    const series = parsedBody.body.series as unknown as Series;
 
     if (!series?.id) {
       return NextResponse.json(
@@ -28,6 +33,8 @@ export async function POST(request: NextRequest) {
         { status: 400 },
       );
     }
+    const validationError = validateSeriesSnapshot(series as unknown as Record<string, unknown>);
+    if (validationError) return NextResponse.json({ error: validationError }, { status: 400 });
 
     upsertSeries(series);
 

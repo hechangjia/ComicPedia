@@ -35,6 +35,7 @@ export default function HistoryPage() {
   const [hasMore, setHasMore] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
   const importFileRef = useRef<HTMLInputElement>(null);
   const clearConfirmTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -165,10 +166,16 @@ export default function HistoryPage() {
   }, [currentPage, hasMore, loadHistory, loadingMore]);
 
   const handleRemove = useCallback(async (id: string) => {
-    await deleteComic(id);
-    invalidateTasks();
-    invalidateTaskSummaries();
-    loadHistory(1);
+    try {
+      setActionError(null);
+      await deleteComic(id);
+      invalidateTasks();
+      invalidateTaskSummaries();
+      await loadHistory(1);
+    } catch (error) {
+      console.error("Delete failed:", error);
+      setActionError("删除失败，任务仍保留。请检查连接后重试。");
+    }
   }, [invalidateTaskSummaries, invalidateTasks, loadHistory]);
 
   const handleClearAll = useCallback(async () => {
@@ -177,7 +184,15 @@ export default function HistoryPage() {
         clearTimeout(clearConfirmTimeoutRef.current);
         clearConfirmTimeoutRef.current = null;
       }
-      await clearAllComics();
+      try {
+        setActionError(null);
+        await clearAllComics();
+      } catch (error) {
+        console.error("Clear history failed:", error);
+        setActionError("清空失败，历史记录没有改变。");
+        setConfirmClear(false);
+        return;
+      }
       setHistory([]);
       setHasMore(false);
       setCurrentPage(1);
@@ -249,8 +264,11 @@ export default function HistoryPage() {
     const selected = history.filter((t) => selectedIdsRef.current.has(t.id));
     if (selected.length === 0) return;
     try {
-      const fullTasks = (await Promise.all(selected.map((task) => getTask(task.id))))
-        .filter((task): task is GenerateTask => Boolean(task));
+      const fullTasks = await Promise.all(selected.map(async (task) => {
+        const full = await getTask(task.id);
+        if (!full) throw new Error(`Task ${task.id} is no longer available`);
+        return full;
+      }));
       await exportTasksAsZip(fullTasks, setExportProgress);
     } catch (err) {
       console.error("Export failed:", err);
@@ -264,8 +282,20 @@ export default function HistoryPage() {
   const handleExportAll = useCallback(async () => {
     if (history.length === 0) return;
     try {
-      const fullTasks = (await Promise.all(history.map((task) => getTask(task.id))))
-        .filter((task): task is GenerateTask => Boolean(task));
+      const allSummaries: TaskListItem[] = [];
+      let page = 1;
+      let hasMorePages = true;
+      while (hasMorePages) {
+        const result = await getComicSummaries(page, 100);
+        allSummaries.push(...result.items);
+        hasMorePages = result.hasMore;
+        page += 1;
+      }
+      const fullTasks = await Promise.all(allSummaries.map(async (task) => {
+        const full = await getTask(task.id);
+        if (!full) throw new Error(`Task ${task.id} is no longer available`);
+        return full;
+      }));
       await exportTasksAsZip(fullTasks, setExportProgress);
     } catch (err) {
       console.error("Export failed:", err);
@@ -287,6 +317,7 @@ export default function HistoryPage() {
     }
 
     try {
+      setActionError(null);
       await deleteComicsByIds(idsToDelete);
       invalidateTasks();
       invalidateTaskSummaries();
@@ -298,7 +329,7 @@ export default function HistoryPage() {
       setTimeout(() => loadHistory(1), 0);
     } catch (err) {
       console.error("Delete failed:", err);
-      alert("删除失败，请查看控制台日志");
+      setActionError("删除失败，选中的任务仍保留。请稍后重试。");
     }
   }, [exitDeleteMode, history, invalidateTaskSummaries, invalidateTasks, loadHistory]);
 
@@ -339,6 +370,12 @@ export default function HistoryPage() {
 
   return (
     <div className="max-w-6xl mx-auto space-y-6">
+      {actionError && (
+        <div role="alert" className="rounded-lg border border-error/30 bg-error/5 px-4 py-3 text-sm text-error flex items-center justify-between gap-3">
+          <span>{actionError}</span>
+          <button type="button" className="underline" onClick={() => setActionError(null)}>关闭</button>
+        </div>
+      )}
       {/* 头部 */}
       <div className="flex items-center justify-between flex-wrap gap-3">
         <div className="flex items-center gap-4">
@@ -480,7 +517,7 @@ export default function HistoryPage() {
 
       {/* ── 回收站 Tab ── */}
       {activeTab === "trash" && (
-        <TrashPanel />
+        <TrashPanel onChanged={() => loadHistory(1)} />
       )}
 
       {/* ── 历史记录 Tab ── */}

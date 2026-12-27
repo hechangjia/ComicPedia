@@ -3,6 +3,7 @@
 import { useState, useCallback, useEffect } from "react";
 import { ChevronDown, ChevronUp } from "lucide-react";
 import { useContentForm } from "@/hooks/useContentForm";
+import type { ComicStyle } from "@/lib/types";
 import { StyleSelector } from "./StyleSelector";
 import { PanelCountSelector } from "./PanelCountSelector";
 import { ReferenceImagePanel } from "./ReferenceImagePanel";
@@ -22,12 +23,14 @@ const EXAMPLE_TOPICS = [
   "独居女生安全指南",
 ];
 
-export function XhsForm({ initialTopic = "" }: { initialTopic?: string }) {
+export function XhsForm({ initialTopic = "", initialStyle, seriesId }: { initialTopic?: string; initialStyle?: ComicStyle; seriesId?: string }) {
   const [topic, setTopic] = useState(initialTopic);
 
   const form = useContentForm(
     {
       contentType: "xiaohongshu",
+      seriesId,
+      initialStyle,
       defaultStyle: "infographic",
       maxPanelCount: 20,
       emptyInputMessage: "请先输入内容，再生成参考图",

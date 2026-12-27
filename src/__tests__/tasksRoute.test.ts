@@ -21,6 +21,7 @@ const {
   buildServerScriptReplayPayloadMock,
   validateServerReplayPayloadMock,
   randomUUIDMock,
+  createTaskInSeriesMock,
 } = vi.hoisted(() => ({
   getTaskSummariesPaginatedMock: vi.fn(),
   getTasksPaginatedByOriginsMock: vi.fn(),
@@ -41,6 +42,7 @@ const {
   buildServerScriptReplayPayloadMock: vi.fn(),
   validateServerReplayPayloadMock: vi.fn(),
   randomUUIDMock: vi.fn(() => "task-created"),
+  createTaskInSeriesMock: vi.fn(() => true),
 }));
 
 vi.mock("node:crypto", () => ({
@@ -55,6 +57,7 @@ vi.mock("@/lib/server/db", () => ({
   clearAllTasks: clearAllTasksMock,
   getAllTaskIds: getAllTaskIdsMock,
   getTaskById: getTaskByIdMock,
+  createTaskInSeries: createTaskInSeriesMock,
   deleteTasksByIds: deleteTasksByIdsMock,
 }));
 
@@ -109,6 +112,8 @@ describe("/api/tasks routes", () => {
     buildServerScriptReplayPayloadMock.mockReset();
     validateServerReplayPayloadMock.mockReset();
     randomUUIDMock.mockClear();
+    createTaskInSeriesMock.mockReset();
+    createTaskInSeriesMock.mockReturnValue(true);
     clearAllTasksMock.mockReturnValue(0);
     deleteTasksByIdsMock.mockReturnValue(0);
     getAllTaskIdsMock.mockReturnValue([]);
@@ -456,6 +461,100 @@ describe("/api/tasks routes", () => {
     expect(enqueueScriptMock).not.toHaveBeenCalled();
   });
 
+  it("returns 400 for malformed create JSON before touching persistence", async () => {
+    const { POST } = await import("@/app/api/tasks/route");
+    const request = {
+      json: vi.fn().mockRejectedValue(new Error("bad json")),
+    } as unknown as NextRequest;
+
+    const response = await POST(request);
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toEqual({ error: "请求体不是有效 JSON" });
+    expect(upsertTaskMock).not.toHaveBeenCalled();
+    expect(enqueueScriptMock).not.toHaveBeenCalled();
+  });
+
+  it("reserves a series episode exactly once for a server-created task", async () => {
+    buildServerScriptReplayPayloadMock.mockReturnValue({ request: { topic: "Episode topic" } });
+    validateServerReplayPayloadMock.mockReturnValue(null);
+    const { POST } = await import("@/app/api/tasks/route");
+    const response = await POST(new NextRequest("http://localhost:3000/api/tasks", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ request: {
+        topic: "Episode topic", style: "anime", seriesId: "series-1",
+      } }),
+    }));
+
+    expect(response.status).toBe(200);
+    expect(createTaskInSeriesMock).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ id: "task-created", status: "created" }),
+      "series-1",
+      "Episode topic",
+    );
+    expect(upsertTaskMock).not.toHaveBeenCalled();
+  });
+
+  it("rejects a task when its requested series no longer exists", async () => {
+    buildServerScriptReplayPayloadMock.mockReturnValue({ request: { topic: "Episode topic" } });
+    validateServerReplayPayloadMock.mockReturnValue(null);
+    createTaskInSeriesMock.mockReturnValue(false);
+    const { POST } = await import("@/app/api/tasks/route");
+    const response = await POST(new NextRequest("http://localhost:3000/api/tasks", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ request: {
+        topic: "Episode topic", style: "anime", seriesId: "missing-series",
+      } }),
+    }));
+
+    expect(response.status).toBe(400);
+    expect(upsertTaskMock).not.toHaveBeenCalled();
+    expect(enqueueScriptMock).not.toHaveBeenCalled();
+  });
+
+  it("returns 400 when nested task/request payloads are not objects", async () => {
+    const { POST } = await import("@/app/api/tasks/route");
+    const response = await POST(new NextRequest("http://localhost:3000/api/tasks", {
+      method: "POST",
+      body: JSON.stringify({ request: "invalid" }),
+      headers: { "content-type": "application/json" },
+    }));
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toEqual({ error: "request 必须是 JSON 对象" });
+    expect(upsertTaskMock).not.toHaveBeenCalled();
+  });
+
+  it("rejects malformed create fields before replay or queue work", async () => {
+    const { POST } = await import("@/app/api/tasks/route");
+    const response = await POST(new NextRequest("http://localhost:3000/api/tasks", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ request: { topic: 42, style: "anime" } }),
+    }));
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toEqual({ error: "request.topic 必须是非空字符串" });
+    expect(buildServerScriptReplayPayloadMock).not.toHaveBeenCalled();
+    expect(enqueueScriptMock).not.toHaveBeenCalled();
+  });
+
+  it("rejects malformed task fields before image extraction or persistence", async () => {
+    const { POST } = await import("@/app/api/tasks/route");
+    const response = await POST(new NextRequest("http://localhost:3000/api/tasks", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ task: { id: "task-invalid", status: { bad: true } } }),
+    }));
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toEqual({ error: "task.status 无效" });
+    expect(extractTaskImagesAsyncMock).not.toHaveBeenCalled();
+    expect(upsertTaskMock).not.toHaveBeenCalled();
+  });
+
   it("syncs a task snapshot by extracting images before persisting", async () => {
     extractTaskImagesAsyncMock.mockResolvedValue({
       id: "task-sync",
@@ -500,6 +599,40 @@ describe("/api/tasks routes", () => {
     expect(clearAllTasksMock).not.toHaveBeenCalled();
     expect(deleteTasksByIdsMock).not.toHaveBeenCalled();
     expect(body).toEqual({ success: true, deleted: 0 });
+  });
+
+  it("only lists all task IDs for an explicit all request", async () => {
+    const task = { id: "task-existing" };
+    getAllTaskIdsMock.mockReturnValue([task.id]);
+    getTaskByIdMock.mockReturnValue(task);
+    deleteTasksByIdsMock.mockReturnValue(1);
+    const { DELETE } = await import("@/app/api/tasks/route");
+    const response = await DELETE(new NextRequest("http://localhost/api/tasks", {
+      method: "DELETE",
+      headers: { "content-type": "application/json; charset=utf-8" },
+      body: JSON.stringify({ all: true }),
+    }));
+
+    expect(response.status).toBe(200);
+    expect(getAllTaskIdsMock).toHaveBeenCalledOnce();
+    expect(trashTaskImagesMock).toHaveBeenCalledExactlyOnceWith(task.id, task);
+    await expect(response.json()).resolves.toEqual({ success: true, deleted: 1 });
+  });
+
+  it.each([
+    { name: "bodyless", init: {}, status: 400 },
+    { name: "non-JSON", init: { body: "all=true" }, status: 415 },
+    { name: "mixed", init: { headers: { "content-type": "application/json" }, body: '{"all":true,"ids":[]}' }, status: 400 },
+  ])("rejects $name deletion requests without touching the database", async ({ init, status }) => {
+    const { DELETE } = await import("@/app/api/tasks/route");
+    const response = await DELETE(new NextRequest("http://localhost/api/tasks", {
+      method: "DELETE",
+      ...init,
+    }));
+
+    expect(response.status).toBe(status);
+    expect(getAllTaskIdsMock).not.toHaveBeenCalled();
+    expect(deleteTasksByIdsMock).not.toHaveBeenCalled();
   });
 
   it("returns 400 for malformed JSON delete payloads instead of clearing all tasks", async () => {
@@ -576,7 +709,7 @@ describe("/api/tasks routes", () => {
     const response = await DELETE(request);
 
     expect(response.status).toBe(400);
-    await expect(response.json()).resolves.toEqual({ error: "删除请求体必须包含 ids 字符串数组" });
+    await expect(response.json()).resolves.toEqual({ error: "删除请求体必须包含 ids 字符串数组或 all: true" });
     expect(clearAllTasksMock).not.toHaveBeenCalled();
     expect(deleteTasksByIdsMock).not.toHaveBeenCalled();
   });
@@ -592,7 +725,7 @@ describe("/api/tasks routes", () => {
     const response = await DELETE(request);
 
     expect(response.status).toBe(400);
-    await expect(response.json()).resolves.toEqual({ error: "删除请求体必须包含 ids 字符串数组" });
+    await expect(response.json()).resolves.toEqual({ error: "删除请求体必须包含 ids 字符串数组或 all: true" });
     expect(clearAllTasksMock).not.toHaveBeenCalled();
     expect(deleteTasksByIdsMock).not.toHaveBeenCalled();
   });

@@ -17,7 +17,7 @@
 - **Chinese:** Noto Sans SC, PingFang SC, Microsoft YaHei (系统字体栈)
 - **Data/Tables:** DM Sans (tabular-nums)
 - **Code/Mono:** JetBrains Mono
-- **Loading:** Google Fonts CDN (`DM Sans`, `Noto Sans SC`, `JetBrains Mono`)
+- **Loading:** System font stack with optional locally installed `DM Sans`, `Noto Sans SC`, and `JetBrains Mono`. The app does not fetch fonts during builds or at runtime.
 - **Scale:**
 
 | Level | Size | Weight | Use |

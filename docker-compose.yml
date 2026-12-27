@@ -4,21 +4,17 @@ services:
       context: .
       dockerfile: Dockerfile
     ports:
-      - "${PORT:-61323}:61323"
+      - "${COMICPEDIA_HOST_BIND:-127.0.0.1}:${COMICPEDIA_HOST_PORT:-61323}:61323"
     env_file:
       - .env
     environment:
-      - NODE_ENV=production
+      NODE_ENV: production
+      HOSTNAME: 0.0.0.0
+      PORT: '61323'
     volumes:
       - comicpedia-data:/app/data
       - comicpedia-logs:/app/logs
     restart: unless-stopped
-    healthcheck:
-      test: ["CMD", "node", "-e", "const http=require('http');const r=http.get('http://localhost:61323/api/health',(res)=>{process.exit(res.statusCode===200?0:1)});r.on('error',()=>process.exit(1))"]
-      interval: 30s
-      timeout: 10s
-      start_period: 15s
-      retries: 3
     deploy:
       resources:
         limits:

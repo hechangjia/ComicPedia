@@ -39,7 +39,7 @@ export function BackupManager({className}: {className?:string}) {
   const [preview,setPreview] = useState<ArtworkPreview|null>(null);
   const [replace,setReplace] = useState(false);
   const [message,setMessage] = useState<{error:boolean;text:string}|null>(null);
-  const headers = (): Record<string,string> => token ? {Authorization:`Bearer ${token}`} : {};
+  const headers = (): Record<string,string> => token ? {"X-ComicPedia-Admin-Token":token} : {};
   const check = async (response:Response) => {
     if (!response.ok) { const value = await response.json().catch(()=>null); throw new Error(value?.error || `归档请求失败（${response.status}）`); }
     return response;

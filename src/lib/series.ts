@@ -69,6 +69,17 @@ export function addEpisode(
   taskId: string,
   title: string,
 ): Series {
+  const existing = series.episodes.find((episode) => episode.taskId === taskId);
+  if (existing) {
+    if (existing.status === "completed" || !title.trim() || existing.title === title) return series;
+    return {
+      ...series,
+      episodes: series.episodes.map((episode) => episode.taskId === taskId
+        ? { ...episode, title: title.trim() }
+        : episode),
+      updatedAt: new Date().toISOString(),
+    };
+  }
   return {
     ...series,
     episodes: [

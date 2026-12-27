@@ -2,7 +2,7 @@
 
 import { useState, useCallback, useEffect } from "react";
 import { ChevronDown, ChevronUp} from "lucide-react";
-import { PoetryGenre } from "@/lib/types";
+import type { ComicStyle, PoetryGenre } from "@/lib/types";
 import { useContentForm } from "@/hooks/useContentForm";
 import { StyleSelector } from "./StyleSelector";
 import { PanelCountSelector } from "./PanelCountSelector";
@@ -46,7 +46,7 @@ const EXAMPLE_POEMS = [
   { text: "黑夜给了我黑色的眼睛，我却用它寻找光明。", genre: "modern" as PoetryGenre, name: "一代人", author: "顾城", era: "当代（1949至今）" },
 ];
 
-export function PoetryForm({ initialContent = "" }: { initialContent?: string }){
+export function PoetryForm({ initialContent = "", initialStyle, seriesId }: { initialContent?: string; initialStyle?: ComicStyle; seriesId?: string }){
   // 诗词特有状态
   const [content, setContent] = useState(initialContent);
   const [title, setTitle] = useState("");
@@ -58,6 +58,8 @@ export function PoetryForm({ initialContent = "" }: { initialContent?: string })
   const form = useContentForm(
     {
       contentType: "poetry",
+      seriesId,
+      initialStyle,
       defaultStyle: "inkwash",
       maxPanelCount: 30,
       emptyInputMessage: "请输入诗词内容",

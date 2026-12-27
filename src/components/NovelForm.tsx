@@ -2,7 +2,7 @@
 
 import { useState, useCallback, useEffect } from "react";
 import { ChevronDown, ChevronUp } from "lucide-react";
-import { NovelGenre, PoetryGenre } from "@/lib/types";
+import type { ComicStyle, NovelGenre, PoetryGenre } from "@/lib/types";
 import { useContentForm } from "@/hooks/useContentForm";
 import { StyleSelector } from "./StyleSelector";
 import { PanelCountSelector } from "./PanelCountSelector";
@@ -58,7 +58,7 @@ const EXAMPLE_NOVELS = [
   },
 ];
 
-export function NovelForm({ initialContent = "" }: { initialContent?: string }) {
+export function NovelForm({ initialContent = "", initialStyle, seriesId }: { initialContent?: string; initialStyle?: ComicStyle; seriesId?: string }) {
   // 小说特有状态
   const [content, setContent] = useState(initialContent);
   const [title, setTitle] = useState("");
@@ -69,6 +69,8 @@ export function NovelForm({ initialContent = "" }: { initialContent?: string }) 
   const form = useContentForm(
     {
       contentType: "novel",
+      seriesId,
+      initialStyle,
       defaultStyle: "manga",
       maxPanelCount: 30,
       emptyInputMessage: "请先输入小说片段，再生成参考图",

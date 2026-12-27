@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { isStorageSegment } from "@/lib/server/storageBoundary";
 import { NextRequest, NextResponse } from "next/server";
-import { getTaskSummariesPaginated, getTasksPaginated, getTasksPaginatedByOrigins, upsertTask, getAllTaskIds, deleteTasksByIds, getTaskById } from "@/lib/server/db";
+import { createTaskInSeries, getTaskSummariesPaginated, getTasksPaginated, getTasksPaginatedByOrigins, upsertTask, getAllTaskIds, deleteTasksByIds, getTaskById } from "@/lib/server/db";
 import { extractTaskImagesAsync, trashTaskImages } from "@/lib/server/imageExtractor";
 import { buildTaskListItem, buildTaskSummaryItem } from "@/lib/server/taskClientView";
 import { getTaskRuntime } from "@/lib/server/taskOrchestrator/runtime";
@@ -9,6 +9,7 @@ import { buildServerScriptReplayPayload, validateServerReplayPayload } from "@/l
 import { listTaskJobsByTaskId } from "@/lib/server/taskOrchestrator/store";
 import type { GenerateRequest, GenerateTask, TaskJobRecord, TaskListItem } from "@/lib/types";
 import { getDefaultListOrigins, normalizeTaskOrigin } from "@/lib/taskOrigin";
+import { isJsonObject, parseJsonObject, validateGenerateRequest, validateTaskSnapshot } from "@/lib/server/requestValidation";
 
 function parsePositiveInt(value: string | null, fallback: number): number {
   if (!value) {
@@ -69,11 +70,25 @@ export async function GET(request: NextRequest) {
 /** POST /api/tasks — 创建/同步任务 */
 export async function POST(request: NextRequest) {
   try {
-    const body = await request.json();
+    const parsedBody = await parseJsonObject(request);
+    if ("error" in parsedBody) {
+      return NextResponse.json({ error: parsedBody.error }, { status: 400 });
+    }
+    const body = parsedBody.body;
+    if (body.request !== undefined && !isJsonObject(body.request)) {
+      return NextResponse.json({ error: "request 必须是 JSON 对象" }, { status: 400 });
+    }
+    if (body.task !== undefined && !isJsonObject(body.task)) {
+      return NextResponse.json({ error: "task 必须是 JSON 对象" }, { status: 400 });
+    }
     const task = body.task as GenerateTask | undefined;
     const createRequest = body.request as GenerateRequest | undefined;
 
     if (createRequest) {
+      const requestValidationError = validateGenerateRequest(createRequest as unknown as Record<string, unknown>);
+      if (requestValidationError) {
+        return NextResponse.json({ error: requestValidationError }, { status: 400 });
+      }
       const replayPayload = buildServerScriptReplayPayload(createRequest);
       const replayValidationError = validateServerReplayPayload(createRequest, replayPayload);
       if (replayValidationError) {
@@ -87,6 +102,7 @@ export async function POST(request: NextRequest) {
       const serverTask: GenerateTask = {
         id: randomUUID(),
         origin: "user",
+        contentType: createRequest.contentType,
         status: "created",
         progress: 0,
         presetSnapshot: createRequest.presetSnapshot,
@@ -99,7 +115,13 @@ export async function POST(request: NextRequest) {
         ...serverTask,
         serverScriptReplay: replayPayload,
       };
-      upsertTask(persistedTask);
+      if (createRequest.seriesId) {
+        if (!createTaskInSeries(persistedTask, createRequest.seriesId, createRequest.topic)) {
+          return NextResponse.json({ error: "连载不存在" }, { status: 400 });
+        }
+      } else {
+        upsertTask(persistedTask);
+      }
       getTaskRuntime().enqueueScript(serverTask.id, createRequest);
       return NextResponse.json({ success: true, id: serverTask.id });
     }
@@ -109,6 +131,10 @@ export async function POST(request: NextRequest) {
         { error: "缺少 task.id 或 request" },
         { status: 400 },
       );
+    }
+    const taskValidationError = validateTaskSnapshot(task as unknown as Record<string, unknown>);
+    if (taskValidationError) {
+      return NextResponse.json({ error: taskValidationError }, { status: 400 });
     }
 
     // 提取 base64 图片到文件系统（异步，不阻塞事件循环）
@@ -128,49 +154,37 @@ export async function POST(request: NextRequest) {
 /** DELETE /api/tasks — 批量清空所有任务或删除指定任务（软删除，图片移到 .trash/） */
 export async function DELETE(request: NextRequest) {
   try {
-    let deletedCount = 0;
-    let taskIds: string[] = [];
-    let requestedExplicitIds = false;
-
-    // 检查是否有请求体（批量删除指定任务）
-    const contentType = request.headers.get("content-type");
-    if (contentType?.includes("application/json")) {
-      try {
-        const body = await request.json();
-        const hasExplicitIdsContainer = typeof body === "object"
-          && body !== null
-          && !Array.isArray(body);
-        if (!hasExplicitIdsContainer || !Object.prototype.hasOwnProperty.call(body, "ids")) {
-          return NextResponse.json(
-            { error: "删除请求体必须包含 ids 字符串数组" },
-            { status: 400 },
-          );
-        }
-        const hasExplicitIds = hasExplicitIdsContainer
-          && Object.prototype.hasOwnProperty.call(body, "ids");
-        if (hasExplicitIds) {
-          requestedExplicitIds = true;
-          if (!Array.isArray(body.ids) || !body.ids.every(isStorageSegment)) {
-            return NextResponse.json(
-              { error: "删除请求体中的 ids 必须是字符串数组" },
-              { status: 400 },
-            );
-          }
-          taskIds = body.ids;
-        }
-      } catch {
-        return NextResponse.json(
-          { error: "删除请求体不是有效 JSON" },
-          { status: 400 },
-        );
-      }
+    const mediaType = request.headers.get("content-type")?.split(";", 1)[0].trim().toLowerCase();
+    if (!mediaType) {
+      return NextResponse.json({ error: "删除请求必须包含 JSON 请求体" }, { status: 400 });
+    }
+    if (mediaType !== "application/json") {
+      return NextResponse.json({ error: "删除请求必须使用 application/json" }, { status: 415 });
     }
 
-    if (!requestedExplicitIds) taskIds = getAllTaskIds();
+    const parsedBody = await parseJsonObject(request);
+    if ("error" in parsedBody) {
+      return NextResponse.json({ error: `删除${parsedBody.error}` }, { status: 400 });
+    }
+
+    const { all, ids } = parsedBody.body;
+    let taskIds: string[];
+    if (all === true && ids === undefined) {
+      taskIds = getAllTaskIds();
+    } else if (all === undefined && ids !== undefined) {
+      if (!Array.isArray(ids) || !ids.every(isStorageSegment)) {
+        return NextResponse.json({ error: "删除请求体中的 ids 必须是字符串数组" }, { status: 400 });
+      }
+      taskIds = ids;
+    } else {
+      return NextResponse.json({ error: "删除请求体必须包含 ids 字符串数组或 all: true" }, { status: 400 });
+    }
+
     // Validate the complete batch before touching any files, including legacy DB IDs.
     if (!taskIds.every(isStorageSegment)) {
       return NextResponse.json({ error: "任务 ID 包含无效的存储标识" }, { status: 400 });
     }
+    let deletedCount = 0;
     for (const id of new Set(taskIds)) {
       const task = getTaskById(id);
       if (!task) continue;

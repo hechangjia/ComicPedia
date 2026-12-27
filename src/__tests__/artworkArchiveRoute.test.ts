@@ -21,6 +21,7 @@ describe("artwork archive HTTP boundary", () => {
     expect((await POST(request())).status).toBe(401);
     expect(service.exportArtworkArchive).not.toHaveBeenCalled(); expect(service.previewArtworkArchive).not.toHaveBeenCalled();
     expect((await GET(new Request(url,{headers:{Authorization:"Bearer fixture-only"}}))).status).toBe(200);
+    expect((await GET(new Request(url,{headers:{"X-ComicPedia-Admin-Token":"fixture-only"}}))).status).toBe(200);
   });
   it("rejects cross-origin requests and simple HTML form submissions before parsing", async () => {
     expect((await POST(request("preview",{Origin:"https://untrusted.example"}))).status).toBe(403);

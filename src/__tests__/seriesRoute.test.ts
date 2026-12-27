@@ -62,4 +62,18 @@ describe("/api/series route", () => {
     });
     await expect(response.json()).resolves.toEqual({ success: true, id: "series-1" });
   });
+
+  it("rejects malformed series snapshots before persistence", async () => {
+    const { POST } = await import("@/app/api/series/route");
+    const request = new NextRequest("http://localhost:3000/api/series", {
+      method: "POST",
+      body: JSON.stringify({ series: { id: "series-1", title: "Thunder", episodes: [{ taskId: 42 }] } }),
+    });
+
+    const response = await POST(request);
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toEqual({ error: "series.episodes 包含无效条目" });
+    expect(upsertSeriesMock).not.toHaveBeenCalled();
+  });
 });

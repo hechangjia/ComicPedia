@@ -356,6 +356,7 @@ export function CompletedView({
       {/* 操作按钮区 */}
       <CompletedActions
         script={task.script}
+        contentType={task.contentType ?? task.generationConfig?.contentType}
         taskId={taskId}
         llmConfigs={storedConfigs.llmConfigs}
         imageConfigs={storedConfigs.imageConfigs}

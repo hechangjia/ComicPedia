@@ -3,7 +3,7 @@
 # ============================================================
 
 # --- Stage 1: Install dependencies ---
-FROM node:20-alpine AS deps
+FROM node:22-alpine AS deps
 WORKDIR /app
 
 # better-sqlite3 native compilation dependencies
@@ -11,19 +11,12 @@ WORKDIR /app
 RUN sed -i 's|https://dl-cdn.alpinelinux.org|https://mirrors.aliyun.com|g' /etc/apk/repositories && \
     apk add --no-cache python3 make g++
 
-COPY package.json package-lock.json* pnpm-lock.yaml* ./
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 
-# Detect package manager and install
-RUN if [ -f pnpm-lock.yaml ]; then \
-      corepack enable && pnpm install --frozen-lockfile; \
-    elif [ -f package-lock.json ]; then \
-      npm ci; \
-    else \
-      npm install; \
-    fi
+RUN corepack pnpm install --frozen-lockfile
 
 # --- Stage 2: Build application ---
-FROM node:20-alpine AS builder
+FROM node:22-alpine AS builder
 WORKDIR /app
 
 # 展示模式构建参数（SHOWCASE_MODE=true 时隐藏创建/设置功能）
@@ -34,15 +27,10 @@ COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 
 ENV NEXT_TELEMETRY_DISABLED=1
-
-RUN if [ -f pnpm-lock.yaml ]; then \
-      corepack enable && pnpm build; \
-    else \
-      npm run build; \
-    fi
+RUN corepack pnpm build
 
 # --- Stage 3: Production runtime ---
-FROM node:20-alpine AS runner
+FROM node:22-alpine AS runner
 WORKDIR /app
 
 ENV NODE_ENV=production
@@ -66,8 +54,8 @@ USER nextjs
 
 EXPOSE 61323
 
-# Health check: verify the HTTP server responds
+# Report healthy only after the server can query SQLite.
 HEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries=3 \
-  CMD node -e "const http=require('http');const r=http.get('http://localhost:61323/api/health',(res)=>{process.exit(res.statusCode===200?0:1)});r.on('error',()=>process.exit(1));r.setTimeout(5000,()=>{r.destroy();process.exit(1)})"
+  CMD node -e "const http=require('http');const r=http.get('http://127.0.0.1:61323/api/ready',(res)=>{process.exit(res.statusCode===200?0:1)});r.on('error',()=>process.exit(1));r.setTimeout(5000,()=>{r.destroy();process.exit(1)})"
 
 CMD ["node", "server.js"]

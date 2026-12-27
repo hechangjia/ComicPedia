@@ -3,16 +3,17 @@
 import { useState, useEffect, useCallback } from "react";
 import dynamic from "next/dynamic";
 import { useSearchParams, useRouter } from "next/navigation";
+import Link from "next/link";
 import { useConfigCheck } from "@/hooks/useAPIConfig";
 import { OnboardingGuide } from "@/components/OnboardingGuide";
 import { ScienceForm } from "@/components/ScienceForm";
 import { TemplatePanel } from "@/components/TemplatePanel";
 import { InspirationSquare } from "@/components/InspirationSquare";
 import { Spinner } from "@/components/ui/Spinner";
-import type { ContentType, BuiltinContentType } from "@/lib/types";
+import type { ComicStyle, ContentType } from "@/lib/types";
 import type { ComicTemplate } from "@/lib/config/templates";
 import { getSeries } from "@/lib/client/db";
-import { getSeriesContinuationContext, type Series } from "@/lib/series";
+import type { Series } from "@/lib/series";
 import { STYLE_META } from "@/lib/config/styles";
 import { Layers, Globe, FlaskConical, ScrollText, BookOpen, Smartphone, type LucideIcon } from "lucide-react";
 
@@ -41,10 +42,8 @@ const TABS: { value: TabMode; label: string; icon: LucideIcon; desc: string }[] 
   { value: "xiaohongshu", label: "小红书图文", icon: Smartphone, desc: "输入内容，AI 生成小红书风格图文" },
 ];
 
-function contentTypeToTab(ct: ContentType): TabMode {
-  if (ct === "novel") return "novel";
-  if (ct === "wikipedia") return "wikipedia";
-  return ct as TabMode;
+function findTab(contentType: ContentType | null): TabMode | undefined {
+  return TABS.find((tab) => tab.value === contentType)?.value;
 }
 
 interface FormLayoutProps {
@@ -56,47 +55,47 @@ export function FormLayout({ defaultTab = "wikipedia" }: FormLayoutProps) {
   const router = useRouter();
   const configStatus = useConfigCheck();
 
-  const modeParam = searchParams.get("mode") as TabMode | null;
-  const seriesParam = searchParams.get("series");
-  const requestedTab = modeParam && TABS.some((t) => t.value === modeParam) ? modeParam : null;
-  const [selectedTab, setSelectedTab] = useState<TabMode>(requestedTab ?? defaultTab);
-  const activeTab = requestedTab ?? selectedTab;
+  const requestedTab = findTab(searchParams.get("mode"));
+  const seriesParam = searchParams.get("series") || undefined;
+  const topicParam = searchParams.get("topic") ?? "";
+  const routeKey = JSON.stringify([seriesParam, topicParam]);
+  const [seriesResult, setSeriesResult] = useState<{ id: string; series?: Series } | null>(null);
+  const seriesLoaded = seriesResult?.id === seriesParam;
+  const seriesInfo = seriesLoaded ? seriesResult?.series : undefined;
+  const activeTab = requestedTab ?? findTab(seriesInfo?.contentType ?? null) ?? defaultTab;
   const selectTab = useCallback((tab: TabMode) => {
-    setSelectedTab(tab);
     const params = new URLSearchParams(searchParams.toString());
     params.set("mode", tab);
     router.replace(`/create?${params.toString()}`, { scroll: false });
   }, [router, searchParams]);
 
-  const [templateTopic, setTemplateTopic] = useState("");
-  const [formKey, setFormKey] = useState(0);
-  const [seriesContext, setSeriesContext] = useState<string | null>(null);
-  const [seriesInfo, setSeriesInfo] = useState<Series | null>(null);
+  const [seed, setSeed] = useState<{ routeKey: string; topic: string; style?: ComicStyle; version: number } | null>(null);
+  const currentSeed = seed?.routeKey === routeKey ? seed : null;
+  const formKey = JSON.stringify([routeKey, currentSeed?.version]);
+  const initialTopic = currentSeed?.topic ?? topicParam;
+  const initialStyle = currentSeed?.style ?? seriesInfo?.style;
 
-  // 连载上下文注入
   useEffect(() => {
     if (!seriesParam) return;
+    let cancelled = false;
     getSeries(seriesParam).then((series) => {
-      if (!series) return;
-      setSeriesInfo(series);
-      const context = getSeriesContinuationContext(series);
-      setSeriesContext(context);
-      // 将连载上下文作为 topic 前缀注入
-      setTemplateTopic(`[连载续写：${series.title} 第 ${series.episodes.length + 1} 集]\n${context}`);
-      setFormKey((k) => k + 1);
-    }).catch(console.error);
+      if (!cancelled) setSeriesResult({ id: seriesParam, series });
+    }).catch((error) => {
+      console.error("Failed to load series:", error);
+      if (!cancelled) setSeriesResult({ id: seriesParam });
+    });
+    return () => { cancelled = true; };
   }, [seriesParam]);
 
-  const handleTemplateSelect = useCallback((tpl: ComicTemplate) => {
-    selectTab(contentTypeToTab(tpl.contentType));
-    setTemplateTopic(tpl.topic);
-    setFormKey((k) => k + 1);
-  }, [selectTab]);
+  const handleTemplateSelect = useCallback((template: ComicTemplate) => {
+    const tab = findTab(template.contentType);
+    if (tab) selectTab(tab);
+    setSeed((previous) => ({ routeKey, topic: template.topic, style: template.style, version: (previous?.version ?? 0) + 1 }));
+  }, [routeKey, selectTab, setSeed]);
 
   const handleInspirationSelect = useCallback((topic: string) => {
-    setTemplateTopic(topic);
-    setFormKey((k) => k + 1);
-  }, []);
+    setSeed((previous) => ({ routeKey, topic, version: (previous?.version ?? 0) + 1 }));
+  }, [routeKey, setSeed]);
 
   const currentTab = TABS.find((t) => t.value === activeTab)!;
 
@@ -127,8 +126,8 @@ export function FormLayout({ defaultTab = "wikipedia" }: FormLayoutProps) {
       <details className="border-b pb-4">
         <summary className="cursor-pointer min-h-[44px] py-3 text-sm font-medium">需要灵感？从模板或推荐主题开始</summary>
         <div className="space-y-5 pt-3">
-          <TemplatePanel contentType={activeTab as ContentType} onSelect={handleTemplateSelect} />
-          <InspirationSquare contentType={activeTab as BuiltinContentType} onSelect={handleInspirationSelect} />
+          <TemplatePanel contentType={activeTab} onSelect={handleTemplateSelect} />
+          <InspirationSquare contentType={activeTab} onSelect={handleInspirationSelect} />
         </div>
       </details>
 
@@ -145,17 +144,28 @@ export function FormLayout({ defaultTab = "wikipedia" }: FormLayoutProps) {
                 已有 {seriesInfo.episodes.length} 集 · {STYLE_META[seriesInfo.style]?.label} 风格
                 {seriesInfo.characterDescription && " · 角色已继承"}
               </p>
+              {seriesInfo.description && <p className="text-xs text-info mt-1">{seriesInfo.description}</p>}
             </div>
           </div>
         </div>
       )}
 
       {/* 表单区域 */}
-      {activeTab === "wikipedia" && <WikipediaForm key={`wiki-${formKey}`} initialTopic={templateTopic} />}
-      {activeTab === "science" && <ScienceForm key={`science-${formKey}`} initialTopic={templateTopic} />}
-      {activeTab === "poetry" && <PoetryForm key={`poetry-${formKey}`} initialContent={templateTopic} />}
-      {activeTab === "novel" && <NovelForm key={`novel-${formKey}`} initialContent={templateTopic} />}
-      {activeTab === "xiaohongshu" && <XhsForm key={`xhs-${formKey}`} initialTopic={templateTopic} />}
+      {seriesParam && !seriesLoaded ? (
+        <div className="flex justify-center py-12" role="status" aria-label="正在加载连载"><Spinner size="lg" /></div>
+      ) : seriesParam && !seriesInfo ? (
+        <p className="rounded-lg border border-error/30 bg-error/10 p-3 text-sm text-error" role="alert">
+          无法加载此连载，请从<Link href="/series" className="underline mx-1">连载页面</Link>重新打开。
+        </p>
+      ) : (
+        <>
+          {activeTab === "wikipedia" && <WikipediaForm key={`wiki-${formKey}`} initialTopic={initialTopic} initialStyle={initialStyle} seriesId={seriesParam} />}
+          {activeTab === "science" && <ScienceForm key={`science-${formKey}`} initialTopic={initialTopic} initialStyle={initialStyle} seriesId={seriesParam} />}
+          {activeTab === "poetry" && <PoetryForm key={`poetry-${formKey}`} initialContent={initialTopic} initialStyle={initialStyle} seriesId={seriesParam} />}
+          {activeTab === "novel" && <NovelForm key={`novel-${formKey}`} initialContent={initialTopic} initialStyle={initialStyle} seriesId={seriesParam} />}
+          {activeTab === "xiaohongshu" && <XhsForm key={`xhs-${formKey}`} initialTopic={initialTopic} initialStyle={initialStyle} seriesId={seriesParam} />}
+        </>
+      )}
     </div>
   );
 }

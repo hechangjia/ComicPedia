@@ -155,3 +155,29 @@ describe("/api/tasks/[id] GET", () => {
     });
   });
 });
+
+describe("/api/tasks/[id] mutation body validation", () => {
+  it("returns 400 for a non-object PUT body", async () => {
+    const { PUT } = await import("@/app/api/tasks/[id]/route");
+    const response = await PUT(new NextRequest("http://localhost:3000/api/tasks/task-detail", {
+      method: "PUT",
+      body: JSON.stringify([]),
+      headers: { "content-type": "application/json" },
+    }), { params: Promise.resolve({ id: "task-detail" }) });
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toEqual({ error: "请求体必须是 JSON 对象" });
+  });
+
+  it("returns 400 when PUT task is not an object", async () => {
+    const { PUT } = await import("@/app/api/tasks/[id]/route");
+    const response = await PUT(new NextRequest("http://localhost:3000/api/tasks/task-detail", {
+      method: "PUT",
+      body: JSON.stringify({ task: [] }),
+      headers: { "content-type": "application/json" },
+    }), { params: Promise.resolve({ id: "task-detail" }) });
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toEqual({ error: "task 必须是 JSON 对象" });
+  });
+});

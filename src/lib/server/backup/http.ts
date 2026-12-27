@@ -16,7 +16,9 @@ export function authorizeBackup(request: Request) {
   if (request.headers.get("sec-fetch-site") === "cross-site" || origin && origin !== expectedOrigin) throw new ArtworkArchiveError("不允许跨站备份请求", 403);
   const expected = process.env.ADMIN_TOKEN;
   if (expected) {
-    const supplied = request.headers.get("authorization")?.match(/^Bearer (.+)$/i)?.[1] ?? "";
+    const supplied = request.headers.get("x-comicpedia-admin-token")
+      ?? request.headers.get("authorization")?.match(/^Bearer (.+)$/i)?.[1]
+      ?? "";
     const a = Buffer.from(supplied), b = Buffer.from(expected);
     if (a.length !== b.length || !timingSafeEqual(a,b)) throw new ArtworkArchiveError("Unauthorized",401);
   }

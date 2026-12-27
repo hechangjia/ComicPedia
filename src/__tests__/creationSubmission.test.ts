@@ -19,11 +19,28 @@ vi.mock("@/lib/client/generator", () => ({startGeneration:state.start}));
 vi.mock("@/lib/llm", () => ({generateReferenceImagePrompt:vi.fn(),generateCharacterPrompts:vi.fn()}));
 vi.mock("@/lib/imageGen", () => ({getImageAdapter:vi.fn()}));
 vi.mock("@/components/CharacterPicker", () => ({extractReferenceEntries:()=>[]}));
-import { useContentForm } from "@/hooks/useContentForm";
+import { useContentForm, type ContentFormConfig } from "@/hooks/useContentForm";
 function resetHookCursor() { state.index=0; state.refIndex=0; }
-function useHarness() {resetHookCursor();return useContentForm({contentType:'science',defaultStyle:'flat',emptyInputMessage:'请输入主题'},()=> 'test');}
+function useHarness(config: Partial<ContentFormConfig> = {}) {resetHookCursor();return useContentForm({contentType:'science',defaultStyle:'flat',emptyInputMessage:'请输入主题',...config},()=> 'test');}
 beforeEach(()=> {state.values=[];state.refs=[];state.start.mockReset().mockResolvedValue('new-task');state.push.mockReset();state.snapshot={config:{...createEmptyUserConfig(),llmConfigs:[{id:'text',name:'Text',provider:'custom',apiUrl:'http://localhost:8317',apiKey:'',model:'text',protocolType:'openai-compatible'}],activeLLMId:'text'},syncStatus:'saved',isLoaded:true};});
 describe("creation submission boundary",()=>{
+  it.each(["science", "wikipedia", "poetry", "novel", "xiaohongshu"])(
+    "keeps the series ID and the selected style when submitting %s",
+    async (contentType) => {
+      const config = { contentType, seriesId: "series-a", initialStyle: "watercolor" as const };
+      let form = useHarness(config);
+      expect(form.style).toBe("watercolor");
+      form.setStyle("anime");
+      form = useHarness(config);
+      await form.handleSubmit("Next episode");
+      expect(state.start).toHaveBeenCalledWith(expect.objectContaining({
+        topic: "Next episode",
+        seriesId: "series-a",
+        contentType,
+        style: "anime",
+      }));
+    },
+  );
   it("defaults to script review and submits explicit valid selection even without default",async()=>{
     state.snapshot.config.activeLLMId=null;
     let form=useHarness();form.setSelectedLLMId('text');form=useHarness();await form.handleSubmit('topic');

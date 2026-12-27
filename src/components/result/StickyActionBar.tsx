@@ -16,7 +16,7 @@ export function StickyActionBar({ task, onExportMarkdown, onRegenerateScript, on
   if (status !== "script_ready") return null;
 
   return (
-    <div className="fixed bottom-0 left-0 right-0 z-40 border-t bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80 no-print">
+    <div className="fixed inset-x-0 bottom-[var(--mobile-nav-height)] z-40 border-t bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80 md:bottom-0 no-print">
       <div className="max-w-4xl mx-auto flex items-center justify-between gap-3 px-4 py-2.5">
         <span className="text-xs text-muted-foreground truncate">
           {task.script?.title}

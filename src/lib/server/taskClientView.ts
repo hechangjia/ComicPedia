@@ -27,6 +27,7 @@ export function buildTaskListItem(task: GenerateTask, taskJobs: TaskJobRecord[] 
   const jobs = normalizeTaskJobs(taskJobs);
   const stripped = attachTaskStateAuthority({
     id: task.id,
+    origin: task.origin ?? "user",
     status: task.status,
     progress: task.progress,
     queueSummary: task.queueSummary ?? summarizeTaskJobs(jobs),
@@ -37,6 +38,9 @@ export function buildTaskListItem(task: GenerateTask, taskJobs: TaskJobRecord[] 
       overall: task.visualQualityScore.overall,
       retryRecommendations: task.visualQualityScore.retryRecommendations,
     } : undefined,
+    contentType: task.contentType ?? task.generationConfig?.contentType,
+    tags: task.tags ?? [],
+    favorited: task.favorited ?? false,
     visualRetrySummary: task.visualRetrySummary ? {
       status: task.visualRetrySummary.status,
       finalOverallScore: task.visualRetrySummary.finalOverallScore,

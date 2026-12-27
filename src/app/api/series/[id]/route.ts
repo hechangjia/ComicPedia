@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSeriesById, upsertSeries, deleteSeries } from "@/lib/server/db";
 import type { Series } from "@/lib/series";
+import { isJsonObject, parseJsonObject, validateSeriesSnapshot } from "@/lib/server/requestValidation";
 
 interface RouteParams {
   params: Promise<{ id: string }>;
@@ -28,8 +29,12 @@ export async function GET(_request: NextRequest, { params }: RouteParams) {
 export async function PUT(request: NextRequest, { params }: RouteParams) {
   try {
     const { id } = await params;
-    const body = await request.json();
-    const series = body.series as Series;
+    const parsedBody = await parseJsonObject(request);
+    if ("error" in parsedBody) return NextResponse.json({ error: parsedBody.error }, { status: 400 });
+    if (!isJsonObject(parsedBody.body.series)) {
+      return NextResponse.json({ error: "series 必须是 JSON 对象" }, { status: 400 });
+    }
+    const series = parsedBody.body.series as unknown as Series;
 
     if (!series || series.id !== id) {
       return NextResponse.json(
@@ -37,6 +42,8 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
         { status: 400 },
       );
     }
+    const validationError = validateSeriesSnapshot(series as unknown as Record<string, unknown>);
+    if (validationError) return NextResponse.json({ error: validationError }, { status: 400 });
 
     upsertSeries(series);
 

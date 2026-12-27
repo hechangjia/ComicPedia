@@ -8,23 +8,25 @@ Do not point test or build verification at real user data. Vitest setup allocate
 
 ## Commands
 
-```powershell
-pnpm test
-pnpm typecheck
+```sh
+corepack pnpm install --frozen-lockfile
 pnpm lint
-$env:COMICPEDIA_DATA_DIR = Join-Path (Get-Location) '.codex/verification-data'
+pnpm typecheck
+pnpm test
 pnpm build
 ```
 
-The current Windows checkout has a better-sqlite3 native binding compiled for Node 20. Verified local commands used a temporary Node 20.20.2 / pnpm 9.15.9 runtime:
+Use Node.js 22.x and pnpm 12.10.0. Corepack reads the pinned version from `package.json`. Run `corepack enable` to use the `pnpm` commands above, or prefix each with `corepack`. The checked-in `pnpm-workspace.yaml` permits the install script that provides the native `better-sqlite3` binding.
 
-```powershell
-npx --yes --package=node@20.20.2 --package=pnpm@9.15.9 -c "pnpm test && pnpm typecheck && pnpm lint && pnpm build"
-```
+`pnpm build` uses a fresh temporary data directory for static generation and removes it on completion. `pnpm dev` and `pnpm start` use `COMICPEDIA_DATA_DIR`, which defaults to `./data`.
 
-This is a reproducibility note, not the final supported-runtime policy: supported Node and dependency versions remain part of the broader refactor. Do not silently change the machine's default Node version or rebuild native modules while another runtime is using them.
+`pnpm clean` removes generated build and test artifacts such as `.next`, `coverage`, and Playwright reports. To try a fresh database, stop the app and run it with `COMICPEDIA_DATA_DIR` set to a new directory. Keep the previous directory as a backup.
 
-CI now declares Ubuntu and Windows verification with lint, typecheck, tests and build. This configuration has not yet run on GitHub; local Windows results do not prove remote CI success.
+CI runs lint, typecheck, tests, and a production build on Ubuntu and Windows. Ubuntu also runs the Playwright smoke tests against that build with separate runtime storage.
+
+## Docker readiness and ports
+
+Compose publishes `127.0.0.1:61323` by default. Set `COMICPEDIA_HOST_PORT` to choose a different host port. Set `COMICPEDIA_HOST_BIND` to publish on a different host address. The container listens on port `61323` and its health check probes `/api/ready`, which verifies SQLite access. The `comicpedia-data` volume is mounted at `/app/data`.
 
 ## Live accuracy smoke tests
 

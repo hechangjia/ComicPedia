@@ -122,3 +122,14 @@ it("protects legacy read-only export with ADMIN_TOKEN too", async () => {
     expect(response.status).toBe(401);
   } finally { delete process.env.ADMIN_TOKEN; }
 });
+
+it("accepts the dedicated browser admin-token header", async () => {
+  process.env.ADMIN_TOKEN="legacy-fixture";
+  try {
+    const { GET } = await import("@/app/api/backup/export/route");
+    const response = await GET(new Request("http://localhost/api/backup/export", {
+      headers: { "X-ComicPedia-Admin-Token": "legacy-fixture" },
+    }));
+    expect(response.status).toBe(200);
+  } finally { delete process.env.ADMIN_TOKEN; }
+});

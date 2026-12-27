@@ -41,8 +41,17 @@ export const GalleryCard = memo(function GalleryCard({
 
   return (
     <div
+      role="button"
+      tabIndex={0}
+      aria-label={`${task.script?.title || "无标题"}，${panelCount} 格`}
       className={`rounded-xl overflow-hidden bg-card group cursor-pointer relative transition-[transform,box-shadow] duration-300 ease-out hover:-translate-y-1 hover:shadow-[0_20px_40px_rgba(0,0,0,0.15)] ${spanClass} ${selected ? "ring-2 ring-primary" : ""}`}
       onClick={() => batchMode && onToggleSelect ? onToggleSelect() : onOpen(task)}
+      onKeyDown={(event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          batchMode && onToggleSelect ? onToggleSelect() : onOpen(task);
+        }
+      }}
     >
       {batchMode && (
         <div className="absolute top-2 left-2 z-20">

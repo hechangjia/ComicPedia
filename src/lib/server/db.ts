@@ -6,7 +6,7 @@ import { loadDemoSeed } from "./demoSeed";
 import path from "path";
 import fs from "fs";
 import type { GenerateTask, Character, CharacterRelation, UserAPIConfigV2, ComicScript, TaskJobRecord, TaskListItem, TaskOrigin } from "@/lib/types";
-import type { Series } from "@/lib/series";
+import { addEpisode, type Series } from "@/lib/series";
 import type { ServerScriptReplayPayload } from "@/lib/server/taskOrchestrator/replay";
 import { DEFAULT_TASK_ORIGIN, inferTaskOrigin, normalizeTaskOrigin } from "@/lib/taskOrigin";
 
@@ -34,6 +34,13 @@ try {
 db.pragma("synchronous = NORMAL");
 db.pragma("foreign_keys = ON");
 db.pragma("busy_timeout = 5000");
+
+const stmtDatabaseReadiness = db.prepare("SELECT 1 AS ok");
+
+/** Cheap read-only probe for orchestration readiness checks. */
+export function checkDatabaseReady(): boolean {
+  return (stmtDatabaseReadiness.get() as { ok?: number } | undefined)?.ok === 1;
+}
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS tasks (
@@ -266,6 +273,7 @@ function taskToRow(task: GenerateTask & { serverScriptReplay?: ServerScriptRepla
   // Pack non-core fields into a single metadata JSON column
   const metadata: Record<string, unknown> = {};
   if (task.origin !== undefined) metadata.origin = normalizeTaskOrigin(task.origin);
+  if (task.contentType !== undefined) metadata.contentType = task.contentType;
   if (task.qualityScore) metadata.qualityScore = task.qualityScore;
   if (task.visualQualityScore) metadata.visualQualityScore = task.visualQualityScore;
   if (task.reviewStatus !== undefined) metadata.reviewStatus = task.reviewStatus;
@@ -593,6 +601,7 @@ function rowToTask(row: Record<string, unknown>): GenerateTask {
     accuracyReview: meta.accuracyReview as GenerateTask["accuracyReview"],
     accuracyErrorSummary: meta.accuracyErrorSummary as GenerateTask["accuracyErrorSummary"],
     narrativeOutline: meta.narrativeOutline as GenerateTask["narrativeOutline"],
+    contentType: (meta.contentType ?? (meta.generationConfig as GenerateTask["generationConfig"] | undefined)?.contentType) as GenerateTask["contentType"],
     generationConfig: meta.generationConfig as GenerateTask["generationConfig"],
     visualRepairExecution: meta.visualRepairExecution as GenerateTask["visualRepairExecution"],
     queueSummary: meta.queueSummary as GenerateTask["queueSummary"],
@@ -659,6 +668,7 @@ function rowToTaskSummary(row: TaskSummaryRow): TaskListItem {
       : undefined,
     tags: safeJsonParse<string[]>(row.tags) ?? [],
     favorited: row.favorited === 1,
+    contentType: (meta.contentType ?? (meta.generationConfig as GenerateTask["generationConfig"] | undefined)?.contentType) as GenerateTask["contentType"],
     createdAt: new Date(row.created_at),
     updatedAt: new Date(row.updated_at),
     scriptSummary: {
@@ -726,7 +736,9 @@ export function updateTaskForScriptRun(task: GenerateTask, runId: string): boole
       if (key in scriptMetadata) metadata[key] = scriptMetadata[key];
       else delete metadata[key];
     }
-    return stmtUpdateScriptRun.run({ ...next, metadata: JSON.stringify(metadata), runId }).changes === 1;
+    const updated = stmtUpdateScriptRun.run({ ...next, metadata: JSON.stringify(metadata), runId }).changes === 1;
+    if (updated && task.status === "script_ready") syncSeriesEpisodeFromTask(task);
+    return updated;
   }).immediate();
 }
 
@@ -945,6 +957,7 @@ function mutateTaskJobs<T>(
       if (job.taskId !== id || (scope === "review" && job.kind !== "deep_review")) throw new Error("Invalid task job mutation");
       stmtUpsertTaskJob.run(taskJobToRow(job));
     }
+    if (task.status === "completed") syncSeriesEpisodeFromTask(task);
     return result;
   }).immediate();
 }
@@ -1142,6 +1155,49 @@ export function getSeriesById(id: string): Series | null {
 export function getAllSeriesList(): Series[] {
   const rows = stmtGetAllSeries.all() as Record<string, unknown>[];
   return rows.map(rowToSeries);
+}
+
+/** Reserve an episode number and persist the replayable task as one SQLite write. */
+export function createTaskInSeries(
+  task: GenerateTask & { serverScriptReplay?: ServerScriptReplayPayload },
+  seriesId: string,
+  topic: string,
+): boolean {
+  return db.transaction(() => {
+    const series = getSeriesById(seriesId);
+    if (!series) return false;
+    if (series.episodes.some((episode) => episode.taskId === task.id)) {
+      // A task can be deleted from the live table while its series reservation
+      // remains so that the trash item can be restored. Replaying the same
+      // request must recreate that task row instead of treating the stale
+      // reservation as a complete write.
+      if (!getTaskById(task.id)) upsertTask(task);
+      return true;
+    }
+
+    const title = topic.trim().split(/\r?\n/, 1)[0].slice(0, 160) || `第 ${series.episodes.length + 1} 集`;
+    upsertTask(task);
+    upsertSeries(addEpisode(series, task.id, title));
+    return true;
+  }).immediate();
+}
+
+/** Called within the task transaction so episode progress follows the persisted task. */
+function syncSeriesEpisodeFromTask(task: GenerateTask): void {
+  const seriesId = task.generationConfig?.seriesId;
+  const title = task.script?.title.trim();
+  if (!seriesId || !title) return;
+  const series = getSeriesById(seriesId);
+  if (!series) return;
+
+  const next = addEpisode(series, task.id, title);
+  const episodes = next.episodes.map((episode) => {
+    if (episode.taskId !== task.id || task.status !== "completed" || episode.status === "completed") return episode;
+    return { ...episode, status: "completed" as const };
+  });
+  if (next === series && episodes.every((episode, index) => episode === series.episodes[index])) return;
+
+  upsertSeries({ ...next, episodes, updatedAt: new Date().toISOString() });
 }
 
 export function deleteSeries(id: string): boolean {

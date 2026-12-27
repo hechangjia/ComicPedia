@@ -237,10 +237,11 @@ function loadCharacters(request: GenerateRequest): Character[] {
 }
 
 function buildSeriesContext(
+  taskId: string,
   request: GenerateRequest,
   characters: Character[],
 ): { episodeNumber: number; seriesTitle: string; previousRecap?: string } | undefined {
-  if (!request.seriesId || characters.length === 0) {
+  if (!request.seriesId) {
     return undefined;
   }
 
@@ -250,8 +251,10 @@ function buildSeriesContext(
       return undefined;
     }
 
-    const snapshots = getEpisodeArcSnapshots(
-      series.episodes.map((episode) => episode.taskId),
+    const episodeIndex = series.episodes.findIndex((episode) => episode.taskId === taskId);
+    const previousEpisodes = episodeIndex < 0 ? series.episodes : series.episodes.slice(0, episodeIndex);
+    const snapshots = characters.length === 0 ? [] : getEpisodeArcSnapshots(
+      previousEpisodes.map((episode) => episode.taskId),
       characters.map((character) => character.name),
     );
     const recap = snapshots
@@ -259,7 +262,7 @@ function buildSeriesContext(
       .join("\n");
 
     return {
-      episodeNumber: (series.episodes?.length ?? 0) + 1,
+      episodeNumber: series.episodes[episodeIndex]?.episodeNumber ?? series.episodes.length + 1,
       seriesTitle: series.title,
       previousRecap: recap || undefined,
     };
@@ -299,7 +302,7 @@ async function runScriptPhase(
     }
   }
 
-  const seriesContext = buildSeriesContext(request, characters);
+  const seriesContext = buildSeriesContext(task.id, request, characters);
   const characterContext = buildCharacterContext(characters, relations, seriesContext);
   const topicWithCharacters = characterContext.text
     ? `${finalTopic}\n\n${characterContext.text}`
@@ -509,7 +512,9 @@ export async function runResearchAndScriptTask(
     task.progress = 5;
     task.error = undefined;
     task.streamText = undefined;
+    task.contentType = request.contentType;
     task.generationConfig = {
+      contentType: request.contentType,
       llmModel: request.llmConfig?.model,
       llmProvider: request.llmConfig?.provider,
       imageModel: request.imageConfig?.model,

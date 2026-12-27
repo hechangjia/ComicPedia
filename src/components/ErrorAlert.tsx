@@ -17,9 +17,9 @@ interface ErrorAlertProps {
 }
 
 const SEVERITY_STYLES: Record<ErrorSeverity, string> = {
-  error: "bg-error/5 text-error bg-error/10 text-error",
+  error: "bg-error/10 text-error",
   warning: "bg-warning/5 text-warning",
-  info: "bg-info/5 text-info bg-info/10 text-info",
+  info: "bg-info/10 text-info",
 };
 
 /**
@@ -36,10 +36,16 @@ export function ErrorAlert({
   if (!message) return null;
 
   return (
-    <div className={`p-3 rounded-lg text-sm flex items-start gap-2 ${SEVERITY_STYLES[severity]} ${className}`}>
+    <div
+      role={severity === "error" ? "alert" : "status"}
+      aria-live={severity === "error" ? "assertive" : "polite"}
+      className={`p-3 rounded-lg text-sm flex items-start gap-2 ${SEVERITY_STYLES[severity]} ${className}`}
+    >
       <span className="flex-1">{message}</span>
       {onRetry && (
         <button
+          type="button"
+          aria-label="重试"
           onClick={onRetry}
           className="shrink-0 underline underline-offset-2 hover:opacity-70 transition-opacity text-xs font-medium"
         >
@@ -48,6 +54,7 @@ export function ErrorAlert({
       )}
       {onClose && (
         <button
+          type="button"
           onClick={onClose}
           className="shrink-0 hover:opacity-70 transition-opacity"
           aria-label="关闭"

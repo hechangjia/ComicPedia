@@ -626,6 +626,20 @@ describe("/api/tasks/[id]/actions POST", () => {
     await expect(response.json()).resolves.toEqual({ error: "缺少视觉评审配置" });
     expect(startDeepReviewMock).not.toHaveBeenCalled();
   });
+
+  it("returns 400 for malformed JSON before reading the action", async () => {
+    getTaskByIdMock.mockReturnValue({ id: "task-actions" });
+    const { POST } = await import("@/app/api/tasks/[id]/actions/route");
+    const request = {
+      json: vi.fn().mockRejectedValue(new Error("bad json")),
+    } as unknown as NextRequest;
+
+    const response = await POST(request, { params: Promise.resolve({ id: "task-actions" }) });
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toEqual({ error: "请求体不是有效 JSON" });
+    expect(enqueuePanelImageJobsMock).not.toHaveBeenCalled();
+  });
   it("returns 409 for re-enqueue of an executing panel without starting another runtime", async () => {
     getTaskByIdMock.mockReturnValue({ id: "task-actions", script: { panels: [{ status: "generating" }] } });
     enqueuePanelImageJobsMock.mockRejectedValue(new Error("分镜 1 正在执行，请等待当前任务完成后再重绘"));

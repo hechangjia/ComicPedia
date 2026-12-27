@@ -3,9 +3,12 @@
 @tailwind utilities;
 
 :root {
-  --font-cn: var(--font-noto-sans-sc), 'PingFang SC', 'Microsoft YaHei', sans-serif;
-  --font-body: var(--font-dm-sans), var(--font-cn);
-  --font-mono: var(--font-jetbrains-mono), 'Fira Code', monospace;
+  /* Optional named fonts stay first in the stack when installed locally.
+     No remote font is fetched during a build or at runtime. */
+  --font-cn: 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --font-body: 'DM Sans', var(--font-cn);
+  --font-mono: 'JetBrains Mono', 'Fira Code', ui-monospace, SFMono-Regular, monospace;
+  --mobile-nav-height: calc(3.5rem + 1px + env(safe-area-inset-bottom, 0px));
 
   --bg: #f8f6f1;
   --bg-subtle: #f3f0e8;

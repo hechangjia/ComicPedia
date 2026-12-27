@@ -20,6 +20,7 @@ pnpm ship:check
 2. 输出当前工作区状态
 3. 顺序执行：
    - `pnpm lint`
+   - `pnpm typecheck`
    - `pnpm test`
    - `pnpm build`
 4. 给出 push / PR 的下一步提示
@@ -56,6 +57,7 @@ GitHub Actions 工作流位于 `.github/workflows/ci.yml`，会在 push 和 pull
 
 ```bash
 pnpm lint
+pnpm typecheck
 pnpm test
 pnpm build
 ```

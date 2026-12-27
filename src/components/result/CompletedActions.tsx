@@ -3,7 +3,7 @@
 import { useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import dynamic from "next/dynamic";
-import { ComicScript } from "@/lib/types";
+import type { ComicScript, ContentType } from "@/lib/types";
 import { copyComicImageToClipboard, shareComic } from "@/lib/downloadUtils";
 import { saveCustomTemplate } from "@/lib/config/templates";
 import { getAllSeries, saveSeries } from "@/lib/client/db";
@@ -41,6 +41,7 @@ interface LLMConfig {
 
 interface CompletedActionsProps {
   script: ComicScript;
+  contentType?: ContentType;
   taskId: string;
   llmConfigs: LLMConfig[];
   imageConfigs: ImageConfig[];
@@ -55,6 +56,7 @@ interface CompletedActionsProps {
 
 export function CompletedActions({
   script,
+  contentType,
   taskId,
   llmConfigs,
   imageConfigs,
@@ -68,18 +70,25 @@ export function CompletedActions({
 }: CompletedActionsProps) {
   const [shareStatus, setShareStatus] = useState<"idle" | "copying" | "copied" | "sharing" | "error">("idle");
   const [templateSaved, setTemplateSaved] = useState(false);
+  const [templateNotice, setTemplateNotice] = useState<string | null>(null);
   const [showMore, setShowMore] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   // 连载系列相关
   const [showSeriesSelector, setShowSeriesSelector] = useState(false);
   const [seriesList, setSeriesList] = useState<Series[]>([]);
   const [addedToSeries, setAddedToSeries] = useState<string | null>(null);
+  const [isAddingEpisode, setIsAddingEpisode] = useState(false);
   const seriesDropdownRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (showSeriesSelector) {
-      getAllSeries().then(setSeriesList).catch(console.error);
-    }
+    if (!showSeriesSelector) return;
+    getAllSeries()
+      .then(setSeriesList)
+      .catch((err) => {
+        console.error("Failed to load series:", err);
+        setActionError(err instanceof Error ? err.message : "加载连载失败，请稍后重试");
+      });
   }, [showSeriesSelector]);
 
   useEffect(() => {
@@ -93,36 +102,72 @@ export function CompletedActions({
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, [showSeriesSelector]);
 
-  const handleAddToSeries = async (series: Series) => {
-    const episodeTitle = script.title || `第 ${series.episodes.length + 1} 集`;
-    const updated = addEpisode(series, taskId, episodeTitle);
-    if (updated.episodes.length === 1 && !updated.coverUrl) {
-      const firstPanel = script.panels[0];
-      if (firstPanel?.imageUrl && !firstPanel.imageUrl.startsWith("data:text/plain")) {
-        updated.coverUrl = firstPanel.imageUrl;
-      }
-    }
-    if (script.characterDescription && !updated.characterDescription) {
-      updated.characterDescription = script.characterDescription;
-    }
-    await saveSeries(updated);
-    setAddedToSeries(series.title);
+  const markAdded = (title: string) => {
+    setAddedToSeries(title);
     setShowSeriesSelector(false);
     setTimeout(() => setAddedToSeries(null), 3000);
   };
 
+  const handleAddToSeries = async (series: Series) => {
+    if (isAddingEpisode) return;
+    setActionError(null);
+    if (series.episodes.some((episode) => episode.taskId === taskId)) {
+      markAdded(series.title);
+      return;
+    }
+
+    setIsAddingEpisode(true);
+    try {
+      const episodeTitle = script.title || `第 ${series.episodes.length + 1} 集`;
+      const draft = addEpisode(series, taskId, episodeTitle);
+      const updated: Series = {
+        ...draft,
+        episodes: draft.episodes.map((episode) =>
+          episode.taskId === taskId ? { ...episode, status: "completed" as const } : episode,
+        ),
+      };
+      if (updated.episodes.length === 1 && !updated.coverUrl) {
+        const firstPanel = script.panels[0];
+        if (firstPanel?.imageUrl && !firstPanel.imageUrl.startsWith("data:text/plain")) {
+          updated.coverUrl = firstPanel.imageUrl;
+        }
+      }
+      if (script.characterDescription && !updated.characterDescription) {
+        updated.characterDescription = script.characterDescription;
+      }
+      await saveSeries(updated);
+      setSeriesList((previous) => previous.map((entry) => entry.id === updated.id ? updated : entry));
+      markAdded(series.title);
+    } catch (err) {
+      console.error("Failed to add episode to series:", err);
+      setActionError("加入连载失败，请稍后重试。");
+    } finally {
+      setIsAddingEpisode(false);
+    }
+  };
+
   const handleSaveAsTemplate = () => {
-    saveCustomTemplate({
-      name: script.title,
-      description: `${script.panels.length} 格漫画`,
-      contentType: "science",
-      topic: script.topic,
-      style: script.style,
-      panelCount: script.panels.length,
-      tags: [script.style],
-    });
-    setTemplateSaved(true);
-    setTimeout(() => setTemplateSaved(false), 2000);
+    setActionError(null);
+    setTemplateNotice(null);
+    try {
+      saveCustomTemplate({
+        name: script.title,
+        description: `${script.panels.length} 格漫画`,
+        contentType: contentType ?? "science",
+        topic: script.topic,
+        style: script.style,
+        panelCount: script.panels.length,
+        tags: [script.style],
+      });
+      setTemplateSaved(true);
+      if (!contentType) {
+        setTemplateNotice("脚本未记录内容类型，模板按科普类保存。");
+      }
+      setTimeout(() => setTemplateSaved(false), 2000);
+    } catch (err) {
+      console.error("Failed to save template:", err);
+      setActionError("保存模板失败，请稍后重试。");
+    }
   };
 
   const handleCopyImage = async () => {
@@ -152,6 +197,17 @@ export function CompletedActions({
 
   return (
     <div className="space-y-3 no-print">
+      {actionError && (
+        <div className="rounded-lg border border-error/30 bg-error/10 px-3 py-2 text-sm text-error text-center" role="alert">
+          {actionError}
+        </div>
+      )}
+      {templateNotice && (
+        <div className="rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-sm text-warning text-center" role="status">
+          {templateNotice}
+        </div>
+      )}
+
       {/* ── 主操作行：下载 + 分享 + 新漫画 ── */}
       <div className="flex flex-wrap justify-center items-center gap-3">
         <DownloadMenu
@@ -235,7 +291,10 @@ export function CompletedActions({
           {/* 添加到连载 */}
           <div className="relative" ref={seriesDropdownRef}>
             <button
-              onClick={() => setShowSeriesSelector(!showSeriesSelector)}
+              onClick={() => {
+                setActionError(null);
+                setShowSeriesSelector(!showSeriesSelector);
+              }}
               className={`px-3 py-1.5 rounded-lg border text-sm flex items-center gap-1.5 min-h-[36px] transition-colors ${
                 addedToSeries
                   ? "border-success/30 text-success bg-success/10"
@@ -264,7 +323,8 @@ export function CompletedActions({
                     <button
                       key={s.id}
                       onClick={() => handleAddToSeries(s)}
-                      className="w-full text-left px-2 py-1.5 rounded hover:bg-accent text-sm transition-colors"
+                      disabled={isAddingEpisode}
+                      className="w-full text-left px-2 py-1.5 rounded hover:bg-accent text-sm transition-colors disabled:opacity-50"
                     >
                       <span className="font-medium">{s.title}</span>
                       <span className="text-xs text-muted-foreground ml-2">({s.episodes.length} 集)</span>

@@ -55,7 +55,7 @@ function TrashRow({
   );
 }
 
-export function TrashPanel() {
+export function TrashPanel({ onChanged }: { onChanged?: () => void }) {
   const [items, setItems] = useState<TrashItemSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [actionId, setActionId] = useState<string | null>(null);
@@ -81,6 +81,7 @@ export function TrashPanel() {
       if (res.ok) {
         const result = await res.json();
         setItems((prev) => prev.filter((it) => it.id !== id));
+        onChanged?.();
         alert(`已恢复${result.type === "task" ? "漫画" : "角色"}，可在对应页面查看`);
       } else { alert("恢复失败"); }
     } catch { alert("恢复失败"); }

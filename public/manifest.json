@@ -4,8 +4,8 @@
   "description": "AI 驱动的漫画生成工具：科普、诗词、小说、小红书图文",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#ffffff",
-  "theme_color": "#7c3aed",
+  "background_color": "#f8f6f1",
+  "theme_color": "#3d8b84",
   "orientation": "portrait-primary",
   "categories": ["entertainment", "education"],
   "icons": [

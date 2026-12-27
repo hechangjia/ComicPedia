@@ -17,6 +17,8 @@ example/
 .idea/
 .ace-tool/
 .claude/
+.codex/
+.tmp/
 
 # Runtime data (mounted as volume)
 data/
@@ -25,6 +27,9 @@ public/reference/
 
 # Testing
 coverage/
+test-results/
+playwright-report/
+blob-report/
 vitest.config.ts
 
 # OS & misc

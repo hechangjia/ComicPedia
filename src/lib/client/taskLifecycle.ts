@@ -116,7 +116,9 @@ async function processScripting(taskId: string, request: GenerateRequest) {
     initTrace(task);
 
     // ── 配置快照：记录生成时使用的模型 ──
+    task.contentType = request.contentType;
     task.generationConfig = {
+      contentType: request.contentType,
       llmModel: request.llmConfig?.model,
       llmProvider: request.llmConfig?.provider,
       imageModel: request.imageConfig?.model,

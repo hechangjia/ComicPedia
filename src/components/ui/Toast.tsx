@@ -55,10 +55,12 @@ function ToastItem({ toast, onDismiss }: { toast: Toast; onDismiss: (id: string)
       <Icon className="w-4 h-4 flex-shrink-0" />
       <span className="flex-1">{toast.message}</span>
       <button
+        type="button"
         onClick={() => onDismiss(toast.id)}
         className="flex-shrink-0 opacity-60 hover:opacity-100 transition-opacity"
+        aria-label="关闭提示"
       >
-        <X className="w-3.5 h-3.5" />
+        <X className="w-3.5 h-3.5" aria-hidden="true" />
       </button>
     </div>
   );
@@ -80,7 +82,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
     <ToastContext.Provider value={{ toast: addToast, dismiss }}>
       {children}
       {toasts.length > 0 && (
-        <div className="fixed top-16 right-4 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none">
+        <div className="pointer-events-none fixed inset-x-4 top-16 z-50 flex max-w-sm flex-col gap-2 sm:left-auto sm:w-full">
           {toasts.map((t) => (
             <div key={t.id} className="pointer-events-auto">
               <ToastItem toast={t} onDismiss={dismiss} />

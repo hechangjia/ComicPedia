@@ -6,6 +6,7 @@ import { pauseTaskJobs, reconcileTaskJobs, resumeTaskJobs } from "@/lib/server/t
 import { getTaskRuntime } from "@/lib/server/taskOrchestrator/runtime";
 import { buildTaskMutationResponse } from "@/lib/server/taskClientView";
 import { shouldResumeDeepReviewRuntime, shouldResumeImageQueueRuntime } from "@/lib/taskStateAuthority";
+import { parseJsonObject } from "@/lib/server/requestValidation";
 import type { PartialImageGenConfig, PartialLLMConfig } from "@/lib/types";
 
 interface RouteParams {
@@ -68,7 +69,11 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
       return NextResponse.json({ error: "任务不存在" }, { status: 404 });
     }
 
-    const body = await request.json() as TaskActionRequestBody;
+    const parsedBody = await parseJsonObject(request);
+    if ("error" in parsedBody) {
+      return NextResponse.json({ error: parsedBody.error }, { status: 400 });
+    }
+    const body = parsedBody.body as TaskActionRequestBody;
     const action = body.action;
 
     if (action === "pause") {

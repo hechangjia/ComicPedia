@@ -256,8 +256,8 @@ graph TD
 
 ### 环境要求
 
-- **Node.js** >= 20（推荐 LTS 版本）
-- **pnpm**（推荐）或 npm
+- **Node.js** 22.x（LTS）
+- **pnpm** 12.10.0（由 `package.json` 固定）
 
 ### 本地开发
 
@@ -275,10 +275,10 @@ pnpm dev
 
 在浏览器中打开 [http://localhost:3000](http://localhost:3000)。
 
-> **注意：** 所有运行时数据（SQLite 数据库、生成的图片）存储在项目根目录的 `data/` 文件夹中，该文件夹已被 `.gitignore` 排除。如果你之前运行过项目，`data/` 中的旧数据（角色、任务等）不会被 `git clone` 或 `git pull` 清除。如需全新数据库，请运行：
+> **注意：** 所有运行时数据（SQLite 数据库、生成的图片）存储在项目根目录的 `data/` 文件夹中，该文件夹已被 `.gitignore` 排除。如果你之前运行过项目，`data/` 中的旧数据（角色、任务等）不会被 `git clone` 或 `git pull` 清除。`pnpm clean` 只会删除构建和测试生成物，不会触碰 `data/`。如需重置运行时数据，请先停止应用，再将 `data/` 移到备份位置后重新启动：
 >
 > ```bash
-> pnpm clean   # 删除 data/ 目录，重启后自动创建空数据库
+> pnpm clean   # 删除构建和测试生成物
 > ```
 >
 > 同时建议清除浏览器中对应站点的 IndexedDB 缓存（开发者工具 → Application → IndexedDB → 删除 `comicpedia` 数据库），避免旧数据从浏览器缓存回写到服务端。
@@ -349,7 +349,7 @@ pnpm build
 pnpm ship:check
 ```
 
-- `pnpm ship:check` 会顺序执行 `lint -> test -> build`，并阻止直接从默认基线分支发版
+- `pnpm ship:check` 会顺序执行 `lint -> typecheck -> test -> build`，并阻止直接从默认基线分支发版
 - GitHub Actions CI 会在 push / pull request 时运行同一套检查
 - 推荐流程：在功能分支或 `dev` 上开发 -> 运行 `pnpm ship:check` -> push -> 创建指向 `master` 的 PR -> 合并前做关键页面冒烟测试
 - 详细清单见 `docs/ai/ship.md`

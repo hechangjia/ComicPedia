@@ -3,6 +3,7 @@
 import { useState, useCallback, useEffect } from "react";
 import { ChevronDown, ChevronUp } from "lucide-react";
 import { useContentForm } from "@/hooks/useContentForm";
+import type { ComicStyle } from "@/lib/types";
 import { StyleSelector } from "./StyleSelector";
 import { PanelCountSelector } from "./PanelCountSelector";
 import { ReferenceImagePanel } from "./ReferenceImagePanel";
@@ -24,13 +25,15 @@ const EXAMPLE_TOPICS = [
   "蜜蜂怎么采蜜",
 ];
 
-export function ScienceForm({ initialTopic = "" }: { initialTopic?: string }) {
+export function ScienceForm({ initialTopic = "", initialStyle, seriesId }: { initialTopic?: string; initialStyle?: ComicStyle; seriesId?: string }) {
   const [topic, setTopic] = useState(initialTopic);
   const [showAdvanced, setShowAdvanced] = useState(false);
 
   const form = useContentForm(
     {
       contentType: "science",
+      seriesId,
+      initialStyle,
       defaultStyle: "flat",
       showGuideCharacterToggle: true,
       defaultAllowGuideCharacter: false,

@@ -23,7 +23,7 @@ const MathText = dynamic(() =>
 );
 import { summarizeWikipediaContent } from "@/lib/llm";
 import { getStoredRequestConfigs } from "@/hooks/useAPIConfig";
-import type { WikipediaContent } from "@/lib/types";
+import type { ComicStyle, WikipediaContent } from "@/lib/types";
 
 interface SearchResult {
   title: string;
@@ -46,7 +46,7 @@ const EXAMPLE_TOPICS = [
   "人工智能",
 ];
 
-export function WikipediaForm({ initialTopic = "" }: { initialTopic?: string }) {
+export function WikipediaForm({ initialTopic = "", initialStyle, seriesId }: { initialTopic?: string; initialStyle?: ComicStyle; seriesId?: string }) {
   const [searchQuery, setSearchQuery] = useState(initialTopic);
   const [lang, setLang] = useState("zh");
   const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
@@ -69,6 +69,8 @@ export function WikipediaForm({ initialTopic = "" }: { initialTopic?: string }) 
   const form = useContentForm(
     {
       contentType: "wikipedia",
+      seriesId,
+      initialStyle,
       defaultStyle: "flat",
       showGuideCharacterToggle: true,
       defaultAllowGuideCharacter: false,

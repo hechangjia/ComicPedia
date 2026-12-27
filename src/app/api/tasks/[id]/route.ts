@@ -4,6 +4,7 @@ import { extractTaskImagesAsync, trashTaskImages } from "@/lib/server/imageExtra
 import { buildTaskDetailResponse } from "@/lib/server/taskClientView";
 import { getTaskRuntime } from "@/lib/server/taskOrchestrator/runtime";
 import { listTaskJobsByTaskId } from "@/lib/server/taskOrchestrator/store";
+import { isJsonObject, parseJsonObject, validateTaskSnapshot } from "@/lib/server/requestValidation";
 import type { GenerateTask } from "@/lib/types";
 
 interface RouteParams {
@@ -47,14 +48,25 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
 export async function PUT(request: NextRequest, { params }: RouteParams) {
   try {
     const { id } = await params;
-    const body = await request.json();
-    const task = body.task as GenerateTask;
+    const parsedBody = await parseJsonObject(request);
+    if ("error" in parsedBody) {
+      return NextResponse.json({ error: parsedBody.error }, { status: 400 });
+    }
+    const body = parsedBody.body;
+    if (!isJsonObject(body.task)) {
+      return NextResponse.json({ error: "task 必须是 JSON 对象" }, { status: 400 });
+    }
+    const task = body.task as unknown as GenerateTask;
 
     if (!task || task.id !== id) {
       return NextResponse.json(
         { error: "task.id 与路由不匹配" },
         { status: 400 },
       );
+    }
+    const validationError = validateTaskSnapshot(task as unknown as Record<string, unknown>);
+    if (validationError) {
+      return NextResponse.json({ error: validationError }, { status: 400 });
     }
 
     const processed = await extractTaskImagesAsync(task);
@@ -74,7 +86,11 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
 export async function PATCH(request: NextRequest, { params }: RouteParams) {
   try {
     const { id } = await params;
-    const body = await request.json();
+    const parsedBody = await parseJsonObject(request);
+    if ("error" in parsedBody) {
+      return NextResponse.json({ error: parsedBody.error }, { status: 400 });
+    }
+    const body = parsedBody.body;
     const patch: { tags?: string[]; favorited?: boolean } = {};
 
     if (Array.isArray(body.tags)) {

@@ -2,7 +2,6 @@
 
 import { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { getAllSeries, saveSeries, deleteSeries, getAllComics } from "@/lib/client/db";
 import { Series, createSeries } from "@/lib/series";
 import type { GenerateTask, ComicStyle, ContentType } from "@/lib/types";
@@ -11,10 +10,12 @@ import { Layers, Plus } from "lucide-react";
 
 
 export default function SeriesPage() {
-  const router = useRouter();
   const [seriesList, setSeriesList] = useState<Series[]>([]);
   const [tasks, setTasks] = useState<Map<string, GenerateTask>>(new Map());
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
   const [showCreate, setShowCreate] = useState(false);
 
   // 创建表单
@@ -25,19 +26,23 @@ export default function SeriesPage() {
 
   const loadData = useCallback(async () => {
     setLoading(true);
+    setLoadError(null);
     try {
-      const [series, comicsResult] = await Promise.all([
-        getAllSeries(),
-        getAllComics(1, 500),
-      ]);
-      setSeriesList(series);
+      const series = await getAllSeries();
       const taskMap = new Map<string, GenerateTask>();
-      for (const t of comicsResult.items) {
-        taskMap.set(t.id, t);
+      let page = 1;
+      let hasMore = true;
+      while (hasMore) {
+        const comicsResult = await getAllComics(page, 200);
+        for (const task of comicsResult.items) taskMap.set(task.id, task);
+        hasMore = comicsResult.hasMore;
+        page += 1;
       }
+      setSeriesList(series);
       setTasks(taskMap);
     } catch (err) {
       console.error("Failed to load series:", err);
+      setLoadError("加载连载失败，请稍后重试。");
     } finally {
       setLoading(false);
     }
@@ -46,19 +51,34 @@ export default function SeriesPage() {
   useEffect(() => { loadData(); }, [loadData]);
 
   const handleCreate = async () => {
-    if (!newTitle.trim()) return;
-    const series = createSeries(newTitle, newContentType, newStyle, newDesc);
-    await saveSeries(series);
-    setShowCreate(false);
-    setNewTitle("");
-    setNewDesc("");
-    await loadData();
+    if (isSaving || !newTitle.trim()) return;
+    setActionError(null);
+    setIsSaving(true);
+    try {
+      const series = createSeries(newTitle.trim(), newContentType, newStyle, newDesc.trim());
+      await saveSeries(series);
+      setShowCreate(false);
+      setNewTitle("");
+      setNewDesc("");
+      await loadData();
+    } catch (err) {
+      console.error("Failed to save series:", err);
+      setActionError("保存连载失败，请稍后重试。");
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   const handleDelete = async (id: string) => {
     if (!confirm("确定要删除这个连载系列吗？（不会删除已生成的漫画）")) return;
-    await deleteSeries(id);
-    await loadData();
+    setActionError(null);
+    try {
+      await deleteSeries(id);
+      await loadData();
+    } catch (err) {
+      console.error("Failed to delete series:", err);
+      setActionError("删除连载失败，请稍后重试。");
+    }
   };
 
   const getEpisodeTask = (taskId: string) => tasks.get(taskId);
@@ -85,6 +105,15 @@ export default function SeriesPage() {
 
   return (
     <div className="max-w-4xl mx-auto space-y-6">
+      {(loadError || actionError) && (
+        <div className="rounded-lg border border-error/30 bg-error/10 px-3 py-2 text-sm text-error flex items-center justify-between gap-3" role="alert">
+          <span>{loadError || actionError}</span>
+          {loadError && (
+            <button onClick={loadData} className="shrink-0 underline hover:no-underline">重试</button>
+          )}
+        </div>
+      )}
+
       {/* 页面标题 */}
       <div className="flex items-center justify-between">
         <div>
@@ -163,7 +192,7 @@ export default function SeriesPage() {
             </button>
             <button
               onClick={handleCreate}
-              disabled={!newTitle.trim()}
+              disabled={!newTitle.trim() || isSaving}
               className="px-4 py-2 text-sm bg-primary text-primary-foreground rounded-lg hover:opacity-90 disabled:opacity-50 min-h-[44px]"
             >
               创建
@@ -236,10 +265,10 @@ export default function SeriesPage() {
                     {/* 操作 */}
                     <div className="flex items-center gap-2 mt-2">
                       <Link
-                        href={`/?mode=${series.contentType === "novel" ? "novel" : series.contentType === "poetry" ? "poetry" : series.contentType === "xiaohongshu" ? "xiaohongshu" : series.contentType === "wikipedia" ? "wikipedia" : "science"}&series=${series.id}`}
+                        href={`/create?mode=${series.contentType === "novel" ? "novel" : series.contentType === "poetry" ? "poetry" : series.contentType === "xiaohongshu" ? "xiaohongshu" : series.contentType === "wikipedia" ? "wikipedia" : "science"}&series=${encodeURIComponent(series.id)}`}
                         className="text-xs text-primary hover:underline font-medium"
                       >
-                        + 新建第 {validEpisodes.length + 1} 集
+                        + 新建第 {series.episodes.length + 1} 集
                       </Link>
                       {validEpisodes.length > 0 && (
                         <Link

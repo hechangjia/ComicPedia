@@ -74,6 +74,20 @@ describe("/api/series/[id] routes", () => {
     await expect(response.json()).resolves.toEqual({ success: true });
   });
 
+  it("rejects malformed series episodes before persistence", async () => {
+    const { PUT } = await import("@/app/api/series/[id]/route");
+    const request = new NextRequest("http://localhost:3000/api/series/series-1", {
+      method: "PUT",
+      body: JSON.stringify({ series: { id: "series-1", title: "Updated", episodes: [{ taskId: 42 }] } }),
+    });
+
+    const response = await PUT(request, { params: Promise.resolve({ id: "series-1" }) });
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toEqual({ error: "series.episodes 包含无效条目" });
+    expect(upsertSeriesMock).not.toHaveBeenCalled();
+  });
+
   it("returns deletion state for series deletes", async () => {
     deleteSeriesMock.mockReturnValue(true);
 

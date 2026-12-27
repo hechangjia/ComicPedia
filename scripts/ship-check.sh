@@ -17,7 +17,7 @@ if ! command -v pnpm >/dev/null 2>&1; then
 fi
 
 CURRENT_BRANCH="$(git branch --show-current)"
-DEFAULT_BASE="$(git remote show origin 2>/dev/null | sed -n '/HEAD branch/s/.*: //p' || true)"
+DEFAULT_BASE="$(git symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null | sed 's#^origin/##' || true)"
 
 if [[ -z "${DEFAULT_BASE}" ]]; then
   DEFAULT_BASE="master"
@@ -50,6 +50,10 @@ git status --short
 echo
 echo "Running lint..."
 pnpm lint
+
+echo
+echo "Running typecheck..."
+pnpm typecheck
 
 echo
 echo "Running tests..."

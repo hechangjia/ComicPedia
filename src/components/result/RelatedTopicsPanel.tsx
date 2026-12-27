@@ -36,7 +36,7 @@ export function RelatedTopicsPanel({ script, llmConfig, onRelatedTopicsGenerated
   }, [script, llmConfig, onRelatedTopicsGenerated]);
 
   const handleCreateComic = (topic: RelatedTopic) => {
-    router.push(`/?mode=wikipedia&topic=${encodeURIComponent(topic.wikipediaTitle)}`);
+    router.push(`/create?mode=wikipedia&topic=${encodeURIComponent(topic.wikipediaTitle)}`);
   };
 
   return (

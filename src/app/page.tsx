@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useState, useMemo } from "react";
-import { useRouter } from "next/navigation";
+import { Suspense, useEffect, useState, useMemo } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { Globe, FlaskConical, ScrollText, BookOpen, Smartphone, ArrowRight, Sparkles } from "lucide-react";
 import { getComicSummaries } from "@/lib/client/db";
@@ -24,25 +24,41 @@ const styleNames: Record<string, string> = Object.fromEntries(
   ])
 );
 
-export default function HomePage() {
+function HomeContent() {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const isShowcaseMode = process.env.NEXT_PUBLIC_SHOWCASE_MODE === "true";
   const [tasks, setTasks] = useState<TaskListItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [totalWorks, setTotalWorks] = useState(0);
 
   useEffect(() => {
+    const legacyKeys = ["mode", "topic", "series", "seriesId", "draft"];
+    const hasLegacyCreateParams = legacyKeys.some((key) => searchParams.has(key));
+    if (hasLegacyCreateParams) {
+      const createParams = new URLSearchParams();
+      legacyKeys.forEach((key) => {
+        const value = searchParams.get(key);
+        if (value) createParams.set(key === "seriesId" ? "series" : key, value);
+      });
+      router.replace(`/create?${createParams.toString()}`);
+      return;
+    }
     if (isShowcaseMode) {
       router.replace("/gallery");
       return;
     }
-    getComicSummaries(1, 20).then((result) => {
+    getComicSummaries(1, 100).then((result) => {
       setTasks(result.items);
+      setTotalWorks(result.total);
       setLoading(false);
     }).catch((e) => {
       console.error("Failed to load comics:", e);
+      setLoadError("作品数据暂时无法加载，你仍然可以开始新的创作");
       setLoading(false);
     });
-  }, [isShowcaseMode, router]);
+  }, [isShowcaseMode, router, searchParams]);
 
   const completedTasks = useMemo(() =>
     tasks.filter((task) => task.status === "completed" && (task.scriptSummary?.panelCount ?? 0) > 0 && task.scriptSummary?.coverImageUrl),
@@ -61,8 +77,8 @@ export default function HomePage() {
       if (s) styleCounts[s] = (styleCounts[s] || 0) + 1;
     });
     const topStyle = Object.entries(styleCounts).sort((a, b) => b[1] - a[1])[0];
-    return { total: completedTasks.length, panels: totalPanels, topStyle: topStyle ? (styleNames[topStyle[0]] || topStyle[0]) : null };
-  }, [completedTasks]);
+    return { total: totalWorks, panels: totalPanels, topStyle: topStyle ? (styleNames[topStyle[0]] || topStyle[0]) : null };
+  }, [completedTasks, totalWorks]);
 
   if (isShowcaseMode) return null;
 
@@ -95,6 +111,12 @@ export default function HomePage() {
         </div>
       </div>
 
+      {loadError && (
+        <div role="status" className="rounded-lg border border-warning/30 bg-warning/5 px-4 py-3 text-sm text-secondary-text">
+          {loadError}
+        </div>
+      )}
+
       {/* Quick create */}
       <div>
         <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-3">选择创作方向</h2>
@@ -121,18 +143,11 @@ export default function HomePage() {
             <span className="text-[11.5px] text-muted-foreground">部作品</span>
           </div>
           <div className="w-px bg-border" />
-          <div className="flex items-baseline gap-1.5">
-            <span className="text-xl font-bold tabular-nums">{stats.panels}</span>
-            <span className="text-[11.5px] text-muted-foreground">张面板</span>
-          </div>
-          {stats.topStyle && (
-            <>
-              <div className="w-px bg-border" />
-              <div className="flex items-baseline gap-1.5">
+          {stats.topStyle && completedTasks.length > 0 && (
+            <div className="flex items-baseline gap-1.5">
                 <span className="text-xl font-bold">{stats.topStyle}</span>
                 <span className="text-[11.5px] text-muted-foreground">最爱风格</span>
-              </div>
-            </>
+            </div>
           )}
         </div>
       )}
@@ -203,5 +218,13 @@ export default function HomePage() {
         </div>
       )}
     </div>
+  );
+}
+
+export default function HomePage() {
+  return (
+    <Suspense fallback={<div className="mx-auto max-w-5xl py-16 text-center text-secondary-text">正在加载工作台…</div>}>
+      <HomeContent />
+    </Suspense>
   );
 }

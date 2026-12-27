@@ -471,6 +471,7 @@ export interface TaskListItem {
   comfyuiRemotePendingCount?: number;
   tags?: string[];
   favorited?: boolean;
+  contentType?: ContentType;
   createdAt: Date;
   updatedAt: Date;
   scriptSummary?: TaskScriptSummary;
@@ -604,7 +605,9 @@ export interface GenerateTask {
   /** Latest time diagnosis state was updated */
   lastDiagnosisAt?: string;
   /** Generation config snapshot — records which models were used */
+  contentType?: ContentType;
   generationConfig?: {
+    contentType?: ContentType;
     llmModel?: string;
     llmProvider?: string;
     imageModel?: string;

@@ -245,8 +245,8 @@ graph TD
 
 ### Prerequisites
 
-- **Node.js** >= 20 (LTS recommended)
-- **pnpm** (recommended) or npm
+- **Node.js** 22.x (LTS)
+- **pnpm** 12.10.0 (pinned by `package.json`)
 
 ### Local Development
 
@@ -264,10 +264,10 @@ pnpm dev
 
 Open [http://localhost:3000](http://localhost:3000) in your browser.
 
-> **Note:** All runtime data (SQLite database, generated images) is stored in the `data/` folder at the project root, which is excluded by `.gitignore`. If you have previously run the project, old data (characters, tasks, etc.) in `data/` will NOT be removed by `git clone` or `git pull`. To start with a fresh database:
+> **Note:** All runtime data (SQLite database, generated images) is stored in the `data/` folder at the project root, which is excluded by `.gitignore`. If you have previously run the project, old data (characters, tasks, etc.) in `data/` will NOT be removed by `git clone` or `git pull`. `pnpm clean` only removes generated build and test artifacts, so it leaves `data/` intact. To reset runtime data, stop the app first and move `data/` to a backup location before starting again.
 >
 > ```bash
-> pnpm clean   # Removes data/ directory; a fresh DB is created on next startup
+> pnpm clean   # Removes generated build and test artifacts
 > ```
 >
 > Also clear the site's IndexedDB in your browser (DevTools → Application → IndexedDB → delete `comicpedia`) to prevent stale data from syncing back to the server.
@@ -338,7 +338,7 @@ pnpm build
 pnpm ship:check
 ```
 
-- `pnpm ship:check` runs `lint -> test -> build` in order and blocks shipping directly from the default base branch
+- `pnpm ship:check` runs `lint -> typecheck -> test -> build` in order and blocks shipping directly from the default base branch
 - GitHub Actions CI runs the same checks on every push and pull request
 - Recommended flow: work on a feature branch or `dev` -> run `pnpm ship:check` -> push -> open a PR to `master` -> do a quick smoke test on the key pages before merge
 - See `docs/ai/ship.md` for the repo-specific checklist

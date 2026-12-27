@@ -69,6 +69,35 @@ function getDB() {
 /** 默认 API 超时：10 秒 */
 const API_TIMEOUT_MS = 10_000;
 
+class ApiError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+  }
+}
+
+function isApiStatus(error: unknown, status: number): boolean {
+  return error instanceof ApiError && error.status === status;
+}
+
+async function invalidateTaskCaches(ids?: string[]) {
+  const [{ useListCache }, { useTaskStore }] = await Promise.all([
+    import("@/stores/listCache"),
+    import("@/stores/taskStore"),
+  ]);
+  const listCache = useListCache.getState();
+  listCache.invalidateTasks();
+  listCache.invalidateTaskSummaries();
+  if (ids) {
+    ids.forEach((id) => useTaskStore.getState().evictTask(id));
+  } else {
+    Object.keys(useTaskStore.getState().tasks).forEach((id) => useTaskStore.getState().evictTask(id));
+  }
+}
+
 async function apiCall<T>(url: string, options?: RequestInit): Promise<T> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), API_TIMEOUT_MS);
@@ -80,7 +109,7 @@ async function apiCall<T>(url: string, options?: RequestInit): Promise<T> {
     });
     if (!res.ok) {
       const body = await res.json().catch(() => ({}));
-      throw new Error(body.error || `API error: ${res.status}`);
+      throw new ApiError(res.status, body.error || `API error: ${res.status}`);
     }
     return await res.json();
   } catch (err) {
@@ -203,6 +232,10 @@ export async function getTask(id: string): Promise<GenerateTask | undefined> {
     await cachePut('comics', task);
     return task;
   } catch (err) {
+    if (isApiStatus(err, 404)) {
+      await cacheDelete('comics', id);
+      return undefined;
+    }
     console.warn(`[DB] API getTask(${id}) failed, falling back to IndexedDB:`, err);
     return cacheGet<GenerateTask>('comics', id);
   }
@@ -246,45 +279,41 @@ export async function getAllComics(page = 1, pageSize = 100): Promise<PaginatedR
   } catch (err) {
     console.warn('[DB] getAllComics API failed, falling back to IndexedDB:', err);
     const cached = await cacheGetAll<GenerateTask>('comics');
+    if (cached.length === 0) throw err;
     return { items: cached, total: cached.length, page: 1, pageSize: cached.length, hasMore: false };
   }
 }
 
 export async function deleteComic(id: string) {
-  try {
-    await apiCall(`/api/tasks/${id}`, { method: 'DELETE' });
-  } catch (err) {
-    console.warn(`[DB] deleteComic(${id}) API failed:`, err);
-  }
+  await apiCall(`/api/tasks/${id}`, { method: 'DELETE' });
   await cacheDelete('comics', id);
   cleanupTaskState(id);
+  await invalidateTaskCaches([id]);
 }
 
 export async function deleteComicsByIds(ids: string[]) {
   if (ids.length === 0) return;
-  try {
-    await apiCall('/api/tasks', {
-      method: 'DELETE',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ids }),
-    });
-  } catch (err) {
-    console.warn('[DB] deleteComicsByIds API failed:', err);
-  }
+  await apiCall('/api/tasks', {
+    method: 'DELETE',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ids }),
+  });
   // 逐个清理本地缓存和状态
   for (const id of ids) {
     await cacheDelete('comics', id);
     cleanupTaskState(id);
   }
+  await invalidateTaskCaches(ids);
 }
 
 export async function clearAllComics() {
-  try {
-    await apiCall('/api/tasks', { method: 'DELETE' });
-  } catch (err) {
-    console.warn('[DB] clearAllComics API failed:', err);
-  }
+  await apiCall('/api/tasks', {
+    method: 'DELETE',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ all: true }),
+  });
   await cacheClear('comics');
+  await invalidateTaskCaches();
 }
 
 // ============================================================
@@ -331,23 +360,13 @@ export async function getAllCharacters(): Promise<Character[]> {
 }
 
 export async function deleteCharacter(id: string) {
-  try {
-    await apiCall(`/api/characters/${id}`, { method: 'DELETE' });
-  } catch (err) {
-    console.warn(`[DB] deleteCharacter(${id}) API failed:`, err);
-  }
+  await apiCall(`/api/characters/${id}`, { method: 'DELETE' });
   await cacheDelete('characters', id);
 }
 
 export async function clearAllCharacters() {
-  try {
-    const chars = await apiCall<Character[]>('/api/characters');
-    await Promise.allSettled(
-      chars.map((c) => apiCall(`/api/characters/${c.id}`, { method: 'DELETE' })),
-    );
-  } catch (err) {
-    console.warn('[DB] clearAllCharacters API failed:', err);
-  }
+  const chars = await apiCall<Character[]>('/api/characters');
+  await Promise.all(chars.map((c) => apiCall(`/api/characters/${c.id}`, { method: 'DELETE' })));
   await cacheClear('characters');
 }
 
@@ -366,6 +385,9 @@ export async function saveSeries(series: Series) {
     });
   } catch (err) {
     console.warn('[DB] 连载同步失败，数据保留在 IndexedDB:', err);
+    // Keep the offline draft, but let interactive callers surface the
+    // server failure and offer a retry instead of reporting a false success.
+    throw err;
   }
 }
 
@@ -392,11 +414,7 @@ export async function getAllSeries(): Promise<Series[]> {
 }
 
 export async function deleteSeries(id: string) {
-  try {
-    await apiCall(`/api/series/${id}`, { method: 'DELETE' });
-  } catch (err) {
-    console.warn(`[DB] deleteSeries(${id}) API failed:`, err);
-  }
+  await apiCall(`/api/series/${id}`, { method: 'DELETE' });
   await cacheDelete('series', id);
 }
 
