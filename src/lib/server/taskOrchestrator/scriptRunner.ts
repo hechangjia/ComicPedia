@@ -557,15 +557,28 @@ export async function runResearchAndScriptTask(
     }
 
     // Auto-continue to image generation if preset allows it
-    if ((task.status as string) === "script_ready" && !request.presetSnapshot?.pauseAfterScript) {
+    if ((task.status as string) === "script_ready" && request.presetSnapshot?.pauseAfterScript === false) {
       try {
-        // Lazy import to avoid circular dependency (runtime.ts imports scriptRunner.ts)
-        const { getTaskRuntime } = await import("./runtime");
+        // Create durable panel jobs before handing the task to the queue runtime.
+        // The runtime only processes persisted jobs, so enqueueing an empty task
+        // would leave auto-generation stuck at script_ready.
+        if (!request.imageConfigId && !request.imageConfig?.apiUrl) {
+          return;
+        }
+        const [{ enqueuePanelImageJobs }, { getTaskRuntime }] = await Promise.all([
+          import("./imageRunner"),
+          import("./runtime"),
+        ]);
         assertCurrentRun(task, runId);
-        const runtime = getTaskRuntime();
-        // enqueueImageQueue already schedules work on a microtask. Check ownership
-        // after the dynamic import, then hand off without an unguarded timer.
-        runtime.enqueueImageQueue(task.id, {
+        await enqueuePanelImageJobs(task.id, {
+          panelIndices: task.script?.panels.map((_panel, index) => index) ?? [],
+          imageConfigId: request.imageConfigId,
+          imageConfig: request.imageConfig,
+          llmConfig: request.llmConfig,
+        }, runId);
+
+        assertCurrentRun(task, runId);
+        getTaskRuntime().enqueueImageQueue(task.id, {
           llmConfig: request.llmConfig,
           imageConfig: request.imageConfig,
         });

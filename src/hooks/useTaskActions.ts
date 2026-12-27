@@ -14,7 +14,6 @@ import {
 import type { QualityScore } from "@/lib/qualityScore";
 import {
   regeneratePanel,
-  generateAllImages,
   updatePanel,
   cancelGeneration,
   setActiveVersion,
@@ -26,11 +25,12 @@ import {
   img2imgGenerate,
   setRefActiveVersion,
   updateReferenceEntries,
-  regenerateScript,
   changeStyleAndRegenerate,
+  regenerateScript,
 } from "@/lib/client/generator";
 import { getTask, saveTask } from "@/lib/client/db";
 import { notifyListeners } from "@/lib/client/eventBus";
+import { useTaskStore } from "@/stores/taskStore";
 import { getStoredRequestConfigs } from "@/hooks/useAPIConfig";
 import { buildPanelReview, buildTaskReviewStatus, type PromptPatch } from "@/lib/vlmRetry";
 import { invalidateDiagnosis, markDiagnosisFailed, markDiagnosisSucceeded } from "@/lib/vlmDiagnosisState";
@@ -200,16 +200,18 @@ export function useTaskActions(
     setActionError(null);
   }, []);
 
-  const syncTaskSnapshot = useCallback(
-    async (nextTask: GenerateTask | undefined) => {
-      if (!nextTask) return undefined;
-      await saveTask(nextTask);
-      notifyListeners(nextTask);
-      setTask(nextTask);
-      return nextTask;
-    },
-    [setTask],
-  );
+  const syncTaskSnapshot = useCallback((nextTask: GenerateTask | undefined) => {
+    if (!nextTask || nextTask.id !== taskId) return;
+
+    const currentTask = useTaskStore.getState().tasks[taskId];
+    if (currentTask && new Date(currentTask.updatedAt).getTime() > new Date(nextTask.updatedAt).getTime()) {
+      return;
+    }
+
+    // The action already persisted the task. Publish only to the client.
+    notifyListeners(nextTask);
+    setTask(nextTask);
+  }, [setTask, taskId]);
 
   const getSelectedQueueActionBody = useCallback(() => {
     return {
@@ -232,7 +234,7 @@ export function useTaskActions(
         throw new Error(payload.error || `任务操作失败 (${response.status})`);
       }
 
-      await syncTaskSnapshot(payload.task);
+      syncTaskSnapshot(payload.task);
       return payload;
     },
     [syncTaskSnapshot, taskId],
@@ -413,10 +415,15 @@ export function useTaskActions(
 
   // 取消面板生成
   const handleCancel = useCallback(
-    (panelIndex: number) => {
-      cancelGeneration(taskId, panelIndex);
+    async (panelIndex: number) => {
+      try {
+        await cancelGeneration(taskId, panelIndex);
+      } catch (err) {
+        console.error("Panel cancellation failed:", err);
+        showError(`取消第 ${panelIndex + 1} 格失败: ${err instanceof Error ? err.message : "未知错误"}`);
+      }
     },
-    [taskId],
+    [taskId, showError],
   );
 
   // 切换面板图片版本
@@ -451,17 +458,17 @@ export function useTaskActions(
   const handleRetryFailed = useCallback(async () => {
     setGeneratingAll(true);
     try {
-      const imageConfig = getSelectedImageConfig();
-      const llmConfig = getSelectedLLMConfig();
-      // forceAll=false 只会生成 status !== "completed" 的面板
-      await generateAllImages(taskId, imageConfig, false, llmConfig, selectedImageId || undefined);
+      await postTaskAction({
+        action: "retry_failed_images",
+        ...getSelectedQueueActionBody(),
+      });
     } catch (err) {
       console.error("Retry failed panels failed:", err);
       showError(`重试失败: ${err instanceof Error ? err.message : "未知错误"}`);
     } finally {
       setGeneratingAll(false);
     }
-  }, [taskId, showError, getSelectedImageConfig, getSelectedLLMConfig, selectedImageId]);
+  }, [getSelectedQueueActionBody, postTaskAction, showError]);
 
   const handleQueuePanel = useCallback(async (panelIndex: number) => {
     setGeneratingAll(true);
@@ -614,15 +621,29 @@ export function useTaskActions(
     [taskId],
   );
 
-  // 重新生成脚本（使用不同 LLM 配置）
+  // 通过服务端重新执行失败的脚本生成
+  const handleRetryScript = useCallback(async () => {
+    setGeneratingAll(true);
+    try {
+      await postTaskAction({ action: "retry_script" });
+    } catch (err) {
+      showError(`重试分镜生成失败：${err instanceof Error ? err.message : "未知错误"}`);
+    } finally {
+      setGeneratingAll(false);
+    }
+  }, [showError, postTaskAction]);
+
+  // 重新生成已存在的脚本（使用选中的 LLM 配置）
   const handleRegenerateScript = useCallback(async () => {
+    setGeneratingAll(true);
     try {
       await persistDiagnosisInvalidation();
-      const llmConfig = getSelectedLLMConfig();
-      await regenerateScript(taskId, llmConfig);
+      await regenerateScript(taskId, getSelectedLLMConfig());
     } catch (err) {
       console.error("Script regeneration failed:", err);
       showError(`Script regeneration failed: ${err instanceof Error ? err.message : "Unknown error"}`);
+    } finally {
+      setGeneratingAll(false);
     }
   }, [taskId, showError, getSelectedLLMConfig, persistDiagnosisInvalidation]);
 
@@ -760,6 +781,7 @@ export function useTaskActions(
     handleRefVersionChange,
     handleRefEntriesChange,
     handleRegenerateScript,
+    handleRetryScript,
     handleChangeStyle,
     handleReorder,
     handleVlmRetry,
@@ -767,5 +789,6 @@ export function useTaskActions(
     generatingAll,
     actionError,
     clearActionError,
+    showError,
   };
 }

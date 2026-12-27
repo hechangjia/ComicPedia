@@ -4,6 +4,7 @@ import { NextRequest } from "next/server";
 const {
   getTaskByIdMock,
   enqueuePanelImageJobsMock,
+  retryFailedImageJobsMock,
   approveTaskCalibrationMock,
   startDeepReviewMock,
   pauseTaskJobsMock,
@@ -14,6 +15,7 @@ const {
 } = vi.hoisted(() => ({
   getTaskByIdMock: vi.fn(),
   enqueuePanelImageJobsMock: vi.fn(),
+  retryFailedImageJobsMock: vi.fn(),
   approveTaskCalibrationMock: vi.fn(),
   startDeepReviewMock: vi.fn(),
   pauseTaskJobsMock: vi.fn(),
@@ -29,6 +31,7 @@ vi.mock("@/lib/server/db", () => ({
 
 vi.mock("@/lib/server/taskOrchestrator/imageRunner", () => ({
   enqueuePanelImageJobs: enqueuePanelImageJobsMock,
+  retryFailedImageJobs: retryFailedImageJobsMock,
   approveTaskCalibration: approveTaskCalibrationMock,
 }));
 
@@ -54,6 +57,7 @@ describe("/api/tasks/[id]/actions POST", () => {
     vi.resetModules();
     getTaskByIdMock.mockReset();
     enqueuePanelImageJobsMock.mockReset();
+    retryFailedImageJobsMock.mockReset();
     approveTaskCalibrationMock.mockReset();
     startDeepReviewMock.mockReset();
     pauseTaskJobsMock.mockReset();
@@ -61,6 +65,36 @@ describe("/api/tasks/[id]/actions POST", () => {
     resumeTaskJobsMock.mockReset();
     enqueueImageQueueMock.mockReset();
     enqueueDeepReviewMock.mockReset();
+  });
+
+  it("retries failed images and starts runtime", async () => {
+    const task = { id: "task-actions", status: "image_queue_paused", progress: 30, script: { title: "x", topic: "x", style: "flat", panels: [{ id: 1, status: "pending" }] }, createdAt: new Date(), updatedAt: new Date() };
+    getTaskByIdMock.mockReturnValue(task);
+    retryFailedImageJobsMock.mockReturnValue({ task, retriedPanelIndices: [0] });
+    const { POST } = await import("@/app/api/tasks/[id]/actions/route");
+    const response = await POST(new NextRequest("http://localhost/api", { method: "POST", body: JSON.stringify({ action: "retry_failed_images", imageConfigId: "img-1" }) }), { params: Promise.resolve({ id: task.id }) });
+    expect(response.status).toBe(202);
+    expect(retryFailedImageJobsMock).toHaveBeenCalledWith(task.id, expect.objectContaining({ imageConfigId: "img-1" }));
+    expect(enqueueImageQueueMock).toHaveBeenCalledWith(task.id, expect.anything());
+  });
+
+  it("does not start runtime for an empty retry", async () => {
+    const task = { id: "task-actions", status: "script_ready", progress: 30, script: { title: "x", topic: "x", style: "flat", panels: [] }, createdAt: new Date(), updatedAt: new Date() };
+    getTaskByIdMock.mockReturnValue(task);
+    retryFailedImageJobsMock.mockReturnValue(null);
+    const { POST } = await import("@/app/api/tasks/[id]/actions/route");
+    const response = await POST(new NextRequest("http://localhost/api", { method: "POST", body: JSON.stringify({ action: "retry_failed_images" }) }), { params: Promise.resolve({ id: task.id }) });
+    expect(response.status).toBe(202);
+    expect(enqueueImageQueueMock).not.toHaveBeenCalled();
+  });
+
+  it("hides unexpected retry errors", async () => {
+    getTaskByIdMock.mockReturnValue({ id: "task-actions", status: "failed", script: { panels: [] } });
+    retryFailedImageJobsMock.mockImplementation(() => { throw new Error("secret endpoint and key"); });
+    const { POST } = await import("@/app/api/tasks/[id]/actions/route");
+    const response = await POST(new NextRequest("http://localhost/api", { method: "POST", body: JSON.stringify({ action: "retry_failed_images" }) }), { params: Promise.resolve({ id: "task-actions" }) });
+    expect(response.status).toBe(500);
+    await expect(response.json()).resolves.toEqual({ error: "任务操作失败" });
   });
 
   it("enqueues selected panel jobs and starts the image runtime", async () => {

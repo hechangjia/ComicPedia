@@ -21,6 +21,18 @@ function makePanel(overrides: Partial<ComicPanel> = {}): ComicPanel {
   } as ComicPanel;
 }
 
+describe("export/image layout", () => {
+  it("uses source aspect ratio instead of forcing square image cells", async () => {
+    const { computePngRowImageHeights } = await import("@/lib/export/image");
+    expect(computePngRowImageHeights([{ width: 1672, height: 941 }, { width: 1672, height: 941 }], 2)).toEqual([288]);
+  });
+
+  it("keeps mixed aspect ratios without cropping by sizing each row to its tallest image", async () => {
+    const { computePngRowImageHeights } = await import("@/lib/export/image");
+    expect(computePngRowImageHeights([{ width: 16, height: 9 }, { width: 1, height: 1 }, { width: 16, height: 9 }], 2)).toEqual([512, 288]);
+  });
+});
+
 describe("export/shared", () => {
   beforeEach(() => {
     mockLocalStorage.clear();

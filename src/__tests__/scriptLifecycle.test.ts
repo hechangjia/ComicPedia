@@ -23,6 +23,7 @@ const calls = vi.hoisted(() => ({
   validate: vi.fn(),
   wiki: vi.fn(),
   outline: vi.fn(),
+  enqueueJobs: vi.fn(),
 }));
 vi.mock("@/lib/llm", () => ({
   generateScriptStream: calls.stream,
@@ -42,6 +43,9 @@ vi.mock("@/lib/director", () => ({ generateNarrativeOutline: calls.outline }));
 vi.mock("@/lib/scriptRepair", () => ({ repairScript: calls.repair }));
 vi.mock("@/lib/server/taskOrchestrator/runtime", () => ({
   getTaskRuntime: () => ({ enqueueImageQueue: calls.enqueue }),
+}));
+vi.mock("@/lib/server/taskOrchestrator/imageRunner", () => ({
+  enqueuePanelImageJobs: calls.enqueueJobs,
 }));
 
 function gate<T>() {
@@ -88,6 +92,7 @@ function seed(id: string) {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  calls.enqueueJobs.mockResolvedValue({ enqueuedPanelIndices: [0] });
   calls.validate.mockReturnValue({ passed: true, warnings: [] });
   calls.stream.mockResolvedValue(structuredClone(script));
   calls.fallback.mockResolvedValue(structuredClone(script));
@@ -290,6 +295,11 @@ describe("script fences across stages and database replacement", () => {
     const task = seed("handoff");
     await runResearchAndScriptTask(task.id, {
       ...request,
+      imageConfig: {
+        apiUrl: "http://127.0.0.1:8317/v1",
+        model: "image-test",
+        endpointType: "images",
+      },
       presetSnapshot: { presetId: "auto", pauseAfterScript: false },
     });
     expect(calls.enqueue).toHaveBeenCalledOnce();

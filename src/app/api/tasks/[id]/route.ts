@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getTaskById, upsertTask, deleteTask, patchTask } from "@/lib/server/db";
+import { canRetryFailedScriptTask, getTaskById, upsertTask, deleteTask, patchTask } from "@/lib/server/db";
 import { extractTaskImagesAsync, trashTaskImages } from "@/lib/server/imageExtractor";
 import { buildTaskDetailResponse } from "@/lib/server/taskClientView";
 import { getTaskRuntime } from "@/lib/server/taskOrchestrator/runtime";
@@ -32,7 +32,9 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
 
     // withImages=base64 时还原为 base64（导出等场景），默认返回 /api/images/ URL
     const withImages = request.nextUrl.searchParams.get("withImages");
-    const result = buildTaskDetailResponse(taskForClient, taskJobs, withImages);
+    const result = buildTaskDetailResponse(taskForClient, taskJobs, withImages, {
+      canRetryScript: task.status === "failed" && canRetryFailedScriptTask(task.id),
+    });
 
     return NextResponse.json(result);
   } catch (error) {

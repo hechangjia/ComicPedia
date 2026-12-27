@@ -226,10 +226,27 @@ vi.mock("@/lib/server/db", () => ({
   registerImage: state.registerImageMock,
   getAllTasks: vi.fn(() => Array.from(state.tasks.values()).map((task) => structuredClone(task))),
   getConfig: vi.fn(() => state.config),
+  hasTaskScriptRun: vi.fn(() => true),
+  mutateTaskQueueState: vi.fn((taskId: string, mutate: (task: GenerateTask, jobs: TaskJobRecord[]) => unknown) => {
+    const task = state.getTask(taskId);
+    if (!task) return null;
+    const jobs = state.getJobs(taskId);
+    const result = mutate(task, jobs);
+    state.setTask(task);
+    jobs.forEach((job) => state.upsertJob(job));
+    return result;
+  }),
 }));
 
 vi.mock("@/lib/server/taskOrchestrator/store", () => ({
   createTaskJob: state.buildCreateTaskJob(),
+  buildTaskJob: vi.fn((input: any) => ({
+    id: `job-${Math.random()}`, taskId: input.taskId, kind: input.kind, status: input.status,
+    panelIndex: input.panelIndex, provider: input.provider, model: input.model,
+    promptSnapshot: input.promptSnapshot, outputFileKey: input.outputFileKey,
+    lastError: input.lastError, attemptCount: input.attemptCount ?? 0,
+    payload: input.payload ?? {}, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+  })),
   listTaskJobsByTaskId: vi.fn(async (taskId: string) => state.getJobs(taskId)),
   summarizeTaskJobs: vi.fn((jobs: TaskJobRecord[]) => state.summarize(jobs)),
 }));

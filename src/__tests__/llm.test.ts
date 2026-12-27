@@ -1,5 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { callLLM, generateTopicResearch, buildEnhancedTopicFromResearch, TopicResearchResult } from "@/lib/llm";
+import { callLLM, generateScript, generateScriptStream, generateTopicResearch, buildEnhancedTopicFromResearch, TopicResearchResult } from "@/lib/llm";
+import { callAnthropicStream, callOpenAICompatibleStream, getLLMConfig } from "@/lib/llm/client";
+import { generateCharacterPrompts, generateCharacterProfile } from "@/lib/llm/characterGen";
 
 // Mock withRetry to just call the function directly (no actual retries/delays)
 vi.mock("@/lib/retryQueue", () => ({
@@ -403,5 +405,118 @@ describe("local provider endpoint compatibility", () => {
     vi.stubGlobal("fetch", mocked);
     await callLLM("probe", { apiUrl: "http://localhost:8317", model: "gpt-5.6-luna" });
     expect(JSON.parse(mocked.mock.calls[0][1].body).targetUrl).toBe("http://localhost:8317/v1/chat/completions");
+  });
+});
+
+describe("LLM error redaction", () => {
+  const apiUrl = "https://api.example.com/v1";
+  const apiKey = "private-test-key";
+  const upstreamText = `private upstream response containing ${apiKey}`;
+
+  it.each(["openai-compatible", "anthropic"] as const)(
+    "reports a temporary %s HTTP failure without reading the upstream body",
+    async (provider) => {
+      const response = mockFetchResponse(upstreamText, 503);
+      const readBody = vi.spyOn(response, "text");
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response));
+      const errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
+
+      const error = await callLLM("private prompt", { apiUrl, apiKey, provider }).catch((cause: unknown) => cause);
+      expect(error).toBeInstanceOf(Error);
+      expect((error as Error).message).toContain("LLM 暂时不可用: 503");
+      expect((error as Error).message).not.toContain(apiKey);
+      expect(errorLog).toHaveBeenCalledWith(expect.any(String), { status: 503 });
+      expect(JSON.stringify(errorLog.mock.calls)).not.toContain(apiKey);
+      expect(readBody).not.toHaveBeenCalled();
+    },
+  );
+
+  it("omits invalid JSON fragments from errors", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(upstreamText)));
+    await expect(callLLM("private prompt", { apiUrl, apiKey })).rejects.toThrow(/^LLM API 返回了无效的 JSON 响应$/);
+  });
+
+  it("logs only format metadata for malformed script output", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(
+      mockFetchResponse({ choices: [{ message: { content: upstreamText } }] }),
+    ));
+    const errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
+    await expect(generateScript("private prompt", "manga", 2, { apiUrl, apiKey })).rejects.toThrow(/^无法解析 LLM 返回的脚本$/);
+    expect(errorLog.mock.calls).toEqual([[
+      "[LLM] 脚本响应解析失败",
+      { responseLength: upstreamText.length, hasJsonBraces: false, hasMarkdownFence: false },
+    ]]);
+  });
+
+  it("preserves the status and omits the body on a streaming request failure", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(upstreamText, { status: 429 })));
+    const errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
+    await expect(generateScriptStream("private prompt", "manga", 2, { apiUrl, apiKey },
+      undefined, undefined, undefined, undefined, () => {},
+    )).rejects.toThrow(/^LLM 流式响应错误 \(429\)$/);
+    expect(errorLog.mock.calls).toEqual([["[LLM Stream] 上游请求失败", { status: 429 }]]);
+  });
+});
+
+
+describe("LLM SSE error redaction", () => {
+  const apiUrl = "https://api.example.com/v1";
+  const upstreamMessage = "private upstream SSE error with secret-key";
+
+  it.each([
+    ["openai-compatible", callOpenAICompatibleStream, { error: { message: upstreamMessage } }],
+    ["anthropic", callAnthropicStream, { type: "error", error: { message: upstreamMessage } }],
+  ] as const)("rejects an in-band %s error without forwarding its payload", async (provider, callStream, event) => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(
+      `data: ${JSON.stringify(event)}\n\n`,
+      { headers: { "content-type": "text/event-stream" } },
+    )));
+    const onChunk = vi.fn();
+    await expect(callStream("private prompt", getLLMConfig({ apiUrl, provider }), onChunk))
+      .rejects.toThrow(/^LLM 上游流式生成失败$/);
+    expect(onChunk).not.toHaveBeenCalled();
+  });
+
+  it("omits private transport details when a stream read fails", async () => {
+    const stream = new ReadableStream({
+      start(controller) { controller.error(new Error(upstreamMessage)); },
+    });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(stream)));
+    await expect(callOpenAICompatibleStream("private prompt", getLLMConfig({ apiUrl }), vi.fn()))
+      .rejects.toThrow(/^读取 LLM 流式响应失败$/);
+  });
+
+  it("still passes generated text to the callback and preserves callback failures", async () => {
+    const data = JSON.stringify({ choices: [{ delta: { content: "generated text" } }] });
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(() => Promise.resolve(new Response(`data: ${data}\n\ndata: [DONE]\n\n`))));
+    const config = getLLMConfig({ apiUrl });
+    const onChunk = vi.fn();
+    await expect(callOpenAICompatibleStream("private prompt", config, onChunk)).resolves.toBe("generated text");
+    expect(onChunk).toHaveBeenCalledWith("generated text", "generated text");
+
+    const cancelled = new Error("Task replaced");
+    await expect(callOpenAICompatibleStream("private prompt", config, () => { throw cancelled; }))
+      .rejects.toBe(cancelled);
+  });
+});
+
+describe("character generation error redaction", () => {
+  it("logs metadata instead of malformed character prompt content", async () => {
+    const body = "private character output with secret-key";
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(mockFetchResponse({ choices: [{ message: { content: body } }] })));
+    const errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
+    const result = await generateCharacterPrompts(["角色"], "主题", "manga", { apiUrl: "https://api.example.com/v1" });
+    expect(result).toHaveLength(1);
+    expect(JSON.stringify(errorLog.mock.calls)).not.toContain(body);
+    expect(errorLog.mock.calls[0]).toEqual(["[LLM] 角色 prompt 响应解析失败", { responseLength: body.length, hasJsonBraces: false, hasArrayBrackets: false }]);
+  });
+
+  it("does not include malformed character profile content in errors or logs", async () => {
+    const body = "private profile output with secret-key";
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(mockFetchResponse({ choices: [{ message: { content: body } }] })));
+    const errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
+    await expect(generateCharacterProfile("角色", "主题", { apiUrl: "https://api.example.com/v1" })).rejects.toThrow("AI 返回格式异常");
+    expect(JSON.stringify(errorLog.mock.calls)).not.toContain(body);
+    expect(errorLog.mock.calls[0]).toEqual(["[LLM] 角色档案响应解析失败", { responseLength: body.length, hasJsonBraces: false }]);
   });
 });

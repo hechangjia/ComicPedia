@@ -4,6 +4,8 @@ import {
   hasReplayableComfyPrompt,
 } from "./queueMeta";
 import { summarizeTaskJobs } from "./store";
+import { imageQueueProgress, latestPanelImageJobs } from "./imageQueueState";
+import { summarizeCurrentQueue } from "./queueState";
 import type {
   GenerateTask,
   TaskJobKind,
@@ -145,12 +147,9 @@ function getActiveTaskJobKind(
   task: GenerateTask,
   jobs: TaskJobRecord[],
 ): TaskJobKind | undefined {
-  if (hasActiveJobsForKind(jobs, "deep_review")) {
-    return "deep_review";
-  }
-  if (hasActiveJobsForKind(jobs, "panel_image")) {
-    return "panel_image";
-  }
+  // The task status is the durable owner of an overlapping queue. Historical
+  // failed review jobs must not mask a newly started image queue, and the
+  // inverse is also true when a review is explicitly running or paused.
   if (
     (task.status === "deep_review_running" ||
       task.status === "deep_review_paused") &&
@@ -158,11 +157,19 @@ function getActiveTaskJobKind(
   ) {
     return "deep_review";
   }
-  if (jobs.some((job) => job.kind === "panel_image")) {
+  if (
+    (task.status === "image_queue_running" ||
+      task.status === "image_queue_paused" ||
+      task.status === "calibrating") &&
+    jobs.some((job) => job.kind === "panel_image")
+  ) {
     return "panel_image";
   }
-  if (jobs.some((job) => job.kind === "deep_review")) {
+  if (hasActiveJobsForKind(jobs, "deep_review")) {
     return "deep_review";
+  }
+  if (hasActiveJobsForKind(jobs, "panel_image")) {
+    return "panel_image";
   }
   return undefined;
 }
@@ -181,29 +188,16 @@ function buildTaskStatus(
   return task.status;
 }
 
-function buildTaskProgress(task: GenerateTask): number {
-  if (!task.script?.panels.length) {
-    return task.progress;
-  }
-
-  const totalPanels = task.script.panels.length;
-  const completedPanels = task.script.panels.filter(
-    (panel) => panel.status === "completed",
-  ).length;
-  if (completedPanels === totalPanels) {
-    return 100;
-  }
-  return 30 + Math.floor((completedPanels / totalPanels) * 70);
-}
-
 function finalizeTask(task: GenerateTask, jobs: TaskJobRecord[]): GenerateTask {
-  const queueSummary = summarizeTaskJobs(jobs);
+  const imageJobs = latestPanelImageJobs(jobs);
+  const currentJobs = [...imageJobs, ...jobs.filter((job) => job.kind === "deep_review")];
+  const status = buildTaskStatus(task, currentJobs);
   return {
     ...task,
-    queueSummary,
-    comfyuiRemotePendingCount: countRecoverableComfyJobs(jobs),
-    status: buildTaskStatus(task, jobs),
-    progress: buildTaskProgress(task),
+    queueSummary: summarizeCurrentQueue(status, currentJobs),
+    comfyuiRemotePendingCount: countRecoverableComfyJobs(imageJobs),
+    status,
+    progress: imageQueueProgress(task, status),
     updatedAt: new Date(),
   };
 }
@@ -213,8 +207,12 @@ function transitionTask(
   transition: (task: GenerateTask, job: TaskJobRecord) => TaskJobRecord,
 ): GenerateTask {
   const result = mutateTaskQueueState(taskId, (task, jobs) => {
-    for (let index = 0; index < jobs.length; index++)
-      jobs[index] = transition(task, jobs[index]);
+    const currentImages = new Set(latestPanelImageJobs(jobs));
+    for (const [index, job] of jobs.entries()) {
+      // Rewriting an older job would make it the most recent one for its panel.
+      if (job.kind === "panel_image" && !currentImages.has(job)) continue;
+      jobs[index] = transition(task, job);
+    }
     Object.assign(task, finalizeTask(task, jobs));
     const reviews = jobs.filter((job) => job.kind === "deep_review");
     if (

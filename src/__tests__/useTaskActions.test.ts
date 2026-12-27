@@ -1,6 +1,7 @@
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { useTaskStore } from "@/stores/taskStore";
 import type { GenerateTask, VisualDiagnosisReport, VisualQualityScore } from "@/lib/types";
 const {
   cancelGenerationMock,
@@ -171,6 +172,7 @@ function renderTaskActionsHook(options: {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  useTaskStore.setState({ tasks: {} });
   fetchMock.mockReset();
   globalThis.fetch = fetchMock as typeof fetch;
   saveTaskMock.mockResolvedValue(undefined);
@@ -456,7 +458,7 @@ describe("useTaskActions queue helpers", () => {
       imageConfig: { model: "img-1-model", quality: "fine" },
       llmConfig: { model: "llm-1-model", temperature: 0.2 },
     });
-    expect(saveTaskMock).toHaveBeenCalledWith(returnedTask);
+    expect(saveTaskMock).not.toHaveBeenCalled();
     expect(notifyListenersMock).toHaveBeenCalledWith(returnedTask);
     expect(setTask).toHaveBeenCalledWith(returnedTask);
   });
@@ -476,20 +478,17 @@ describe("useTaskActions queue helpers", () => {
     });
   });
 
-  it("passes the selected imageConfigId through the legacy retry helper", async () => {
+  it("posts retry_failed_images with the selected queue configuration", async () => {
+    fetchMock.mockResolvedValueOnce(makeActionResponse({ success: true, task: makeQueueTask("image_queue_running") }));
     const { hook } = renderTaskActionsHook();
-
     await hook.handleRetryFailed();
-
-    expect(generateAllImagesMock).toHaveBeenCalledWith(
-      "task-actions-queue",
-      { model: "img-1-model", quality: "fine" },
-      false,
-      { model: "llm-1-model", temperature: 0.2 },
-      "img-1",
-    );
+    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toEqual({
+      action: "retry_failed_images",
+      imageConfigId: "img-1",
+      imageConfig: { model: "img-1-model", quality: "fine" },
+      llmConfig: { model: "llm-1-model", temperature: 0.2 },
+    });
   });
-
   it("passes the selected imageConfigId when changing style and regenerating", async () => {
     getTaskMock.mockResolvedValue(makeTask());
     const { hook } = renderTaskActionsHook();
@@ -502,6 +501,40 @@ describe("useTaskActions queue helpers", () => {
       { model: "img-1-model", quality: "fine" },
       "img-1",
     );
+  });
+
+  it("uses durable retry_script without invoking local script regeneration", async () => {
+    fetchMock.mockResolvedValueOnce(makeActionResponse({ success: true, task: makeQueueTask("scripting") }));
+    const { hook } = renderTaskActionsHook();
+    await hook.handleRetryScript();
+    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toEqual({ action: "retry_script" });
+    expect(saveTaskMock).not.toHaveBeenCalled();
+    expect(regenerateScriptMock).not.toHaveBeenCalled();
+  });
+
+  it("ignores an action response older than the observed polling snapshot", async () => {
+    const returnedTask = makeQueueTask("script_ready");
+    const newerTask = { ...makeQueueTask("image_queue_running"), updatedAt: new Date("2026-03-27T00:00:01Z") };
+    fetchMock.mockImplementationOnce(async () => {
+      useTaskStore.getState().updateTask(newerTask);
+      return makeActionResponse({ success: true, task: returnedTask });
+    });
+
+    const { hook, setTask } = renderTaskActionsHook();
+    await hook.handleGenerateAll();
+
+    expect(useTaskStore.getState().tasks[newerTask.id]).toBe(newerTask);
+    expect(saveTaskMock).not.toHaveBeenCalled();
+    expect(notifyListenersMock).not.toHaveBeenCalled();
+    expect(setTask).not.toHaveBeenCalled();
+  });
+
+  it("does not retry in the browser when the server rejects retry_script", async () => {
+    fetchMock.mockResolvedValueOnce(makeActionResponse({ error: "重试不可用" }, { ok: false, status: 400 }));
+    const { hook } = renderTaskActionsHook();
+    await hook.handleRetryScript();
+    expect(regenerateScriptMock).not.toHaveBeenCalled();
+    expect(saveTaskMock).not.toHaveBeenCalled();
   });
 
   it("posts start_deep_review with the selected VLM config and syncs the returned task snapshot", async () => {
@@ -526,7 +559,7 @@ describe("useTaskActions queue helpers", () => {
         provider: "openai-compatible",
       },
     });
-    expect(saveTaskMock).toHaveBeenCalledWith(returnedTask);
+    expect(saveTaskMock).not.toHaveBeenCalled();
     expect(notifyListenersMock).toHaveBeenCalledWith(returnedTask);
     expect(setTask).toHaveBeenCalledWith(returnedTask);
   });

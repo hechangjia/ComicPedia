@@ -407,6 +407,7 @@ curl http://localhost:61323/api/health
 | `IMAGE_API_KEY` | 文生图 API 密钥 | — |
 | `IMAGE_MODEL` | 文生图模型名称 | `gpt-4o` |
 | `IMAGE_SIZE` | 生成图片尺寸 | `1024x1024` |
+| `COMICPEDIA_IMAGE_TIMEOUT_MS` | 图片请求超时时间（毫秒） | `300000` |
 | `MAX_IMAGE_WORKERS` | 最大并发生成数 | `3` |
 
 ---

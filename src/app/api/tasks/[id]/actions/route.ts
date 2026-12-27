@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getTaskById } from "@/lib/server/db";
+import { getTaskById, retryFailedScriptTask } from "@/lib/server/db";
+import { hydrateReplayRequest } from "@/lib/server/taskOrchestrator/replay";
 import { startDeepReview } from "@/lib/server/taskOrchestrator/deepReviewRunner";
-import { approveTaskCalibration, enqueuePanelImageJobs } from "@/lib/server/taskOrchestrator/imageRunner";
+import { approveTaskCalibration, enqueuePanelImageJobs, retryFailedImageJobs } from "@/lib/server/taskOrchestrator/imageRunner";
 import { pauseTaskJobs, reconcileTaskJobs, resumeTaskJobs } from "@/lib/server/taskOrchestrator/reconcile";
 import { getTaskRuntime } from "@/lib/server/taskOrchestrator/runtime";
 import { buildTaskMutationResponse } from "@/lib/server/taskClientView";
@@ -131,6 +132,30 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
       }, { status: 202 });
     }
 
+    if (action === "retry_script") {
+      const retried = retryFailedScriptTask(id);
+      if (!retried) {
+        return NextResponse.json({ error: "任务没有可恢复的分镜生成记录" }, { status: 400 });
+      }
+      getTaskRuntime().enqueueScript(id, hydrateReplayRequest(retried.replayPayload));
+      return NextResponse.json({
+        success: true,
+        task: buildTaskMutationResponse(retried.task),
+      }, { status: 202 });
+    }
+
+    if (action === "retry_failed_images") {
+      const result = retryFailedImageJobs(id, {
+        imageConfigId: body.imageConfigId,
+        imageConfig: body.imageConfig,
+      });
+      if (!result) {
+        return NextResponse.json({ success: true, task: buildTaskMutationResponse(task), retriedPanelIndices: [] }, { status: 202 });
+      }
+      getTaskRuntime().enqueueImageQueue(id, { imageConfig: body.imageConfig, llmConfig: body.llmConfig });
+      return NextResponse.json({ success: true, task: buildTaskMutationResponse(result.task), retriedPanelIndices: result.retriedPanelIndices, queueSummary: result.task.queueSummary }, { status: 202 });
+    }
+
     if (action === "approve_image_calibration") {
       const updatedTask = await approveTaskCalibration(id);
       getTaskRuntime().enqueueImageQueue(id);
@@ -178,7 +203,7 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
   } catch (error) {
     console.error("[API /tasks/[id]/actions POST]", error);
     return NextResponse.json(
-      { error: error instanceof Error ? error.message : "任务操作失败" },
+      { error: getActionErrorStatus(error) === 500 ? "任务操作失败" : error instanceof Error ? error.message : "任务操作失败" },
       { status: getActionErrorStatus(error) },
     );
   }

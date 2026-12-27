@@ -1,6 +1,6 @@
 import { fileRefsToUrls, restoreFileRefs } from "@/lib/server/imageExtractor";
 import { countRecoverableComfyJobs } from "@/lib/server/taskOrchestrator/queueMeta";
-import { summarizeTaskJobs } from "@/lib/server/taskOrchestrator/store";
+import { summarizeCurrentQueue } from "@/lib/server/taskOrchestrator/queueState";
 import { attachTaskStateAuthority } from "@/lib/taskStateAuthority";
 import type { GenerateTask, TaskJobRecord, TaskListItem } from "@/lib/types";
 
@@ -30,7 +30,7 @@ export function buildTaskListItem(task: GenerateTask, taskJobs: TaskJobRecord[] 
     origin: task.origin ?? "user",
     status: task.status,
     progress: task.progress,
-    queueSummary: task.queueSummary ?? summarizeTaskJobs(jobs),
+    queueSummary: task.queueSummary ?? summarizeCurrentQueue(task.status, jobs),
     comfyuiRemotePendingCount: task.comfyuiRemotePendingCount ?? countRecoverableComfyJobs(jobs),
     reviewStatus: task.reviewStatus,
     lastReviewAt: task.lastReviewAt,
@@ -68,7 +68,7 @@ export function buildTaskSummaryItem(summary: TaskListItem, taskJobs: TaskJobRec
   const jobs = normalizeTaskJobs(taskJobs);
   const stripped = attachTaskStateAuthority({
     ...summary,
-    queueSummary: summary.queueSummary ?? summarizeTaskJobs(jobs),
+    queueSummary: summary.queueSummary ?? summarizeCurrentQueue(summary.status, jobs),
     comfyuiRemotePendingCount: summary.comfyuiRemotePendingCount ?? countRecoverableComfyJobs(jobs),
   });
 
@@ -79,12 +79,16 @@ export function buildTaskDetailResponse(
   task: ClientSafeTask,
   taskJobs: TaskJobRecord[] | undefined,
   withImages: string | null,
+  options?: { canRetryScript?: boolean },
 ) {
   const jobs = normalizeTaskJobs(taskJobs);
   const taskForClient = stripServerOnlyTaskFields(task);
   const enrichedTask = attachTaskStateAuthority({
     ...taskForClient,
-    queueSummary: taskForClient.queueSummary ?? summarizeTaskJobs(jobs),
+    canRetryScript: options?.canRetryScript ?? taskForClient.canRetryScript,
+    queueSummary: jobs.length || !taskForClient.queueSummary
+      ? summarizeCurrentQueue(taskForClient.status, jobs)
+      : taskForClient.queueSummary,
     comfyuiRemotePendingCount: taskForClient.comfyuiRemotePendingCount ?? countRecoverableComfyJobs(jobs),
     queueJobs: jobs.map(({ payload: _payload, ...job }) => job),
   });

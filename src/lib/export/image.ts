@@ -40,6 +40,24 @@ export async function downloadSingleImage(imageUrl: string, filename: string): P
 // 合成漫画大图 — 动态文字区高度
 // ============================================================
 
+export function computePngRowImageHeights(
+  imageSizes: Array<{ width: number; height: number } | null>,
+  columns: 1 | 2 | 3,
+  panelWidth = 512,
+): number[] {
+  const rows = Math.ceil(imageSizes.length / columns);
+  return Array.from({ length: rows }, (_, row) => {
+    let height = 1;
+    for (let col = 0; col < columns; col++) {
+      const image = imageSizes[row * columns + col];
+      if (image && image.width > 0 && image.height > 0) {
+        height = Math.max(height, Math.round(panelWidth * image.height / image.width));
+      }
+    }
+    return height;
+  });
+}
+
 /** 合成漫画为单张图片（含说明文字） */
 export async function renderComicCanvas(panels: ComicPanel[], title: string, options: ExportOptions = defaultExportOptions("png")): Promise<HTMLCanvasElement> {
   const plan = buildExportPlan(panels, { ...options, format: "png" });
@@ -55,32 +73,36 @@ export async function renderComicCanvas(panels: ComicPanel[], title: string, opt
   const lineHeight = 18;
   const textPaddingY = 10;
 
-  // 预计算每个面板的文字行数，确定动态文字区高度
+  // 预加载图片并按原始宽高比计算每行高度，避免宽屏漫画被塞进正方形造成大片空白。
+  const loadedImages = await Promise.all(validPanels.map(async (panel) => {
+    if (!panel.imageUrl) return null;
+    try { return await loadImage(panel.imageUrl); }
+    catch (e) { throw new Error(`图片读取失败：${e instanceof Error ? e.message : "请检查图片"}`); }
+  }));
+  const rowImageHeights = computePngRowImageHeights(
+    loadedImages.map((img) => img ? { width: img.width, height: img.height } : null),
+    cols,
+    panelSize,
+  );
+
   const tempCanvas = document.createElement("canvas");
   const tempCtx = tempCanvas.getContext("2d")!;
   tempCtx.font = `bold ${fontSize}px 'Microsoft YaHei', 'PingFang SC', sans-serif`;
-
   const textHeights = validPanels.map((panel) => {
-    if (![panel.dialogue, panel.scene !== panel.dialogue ? panel.scene : ""].filter(Boolean).join(" — ")) return textPaddingY * 2;
-    const lines = measureTextLines(tempCtx, [panel.dialogue, panel.scene !== panel.dialogue ? panel.scene : ""].filter(Boolean).join(" — "), panelSize - 10);
+    const text = [panel.dialogue, panel.scene !== panel.dialogue ? panel.scene : ""].filter(Boolean).join(" — ");
+    if (!text) return textPaddingY * 2;
+    const lines = measureTextLines(tempCtx, text, panelSize - 10);
     return lines * lineHeight + textPaddingY * 2;
   });
-
-  // 每行取该行中最高的文字区
   const rowTextHeights: number[] = [];
   for (let r = 0; r < rows; r++) {
     let maxH = 0;
-    for (let c = 0; c < cols; c++) {
-      const idx = r * cols + c;
-      if (idx < textHeights.length) {
-        maxH = Math.max(maxH, textHeights[idx]);
-      }
-    }
+    for (let c = 0; c < cols; c++) maxH = Math.max(maxH, textHeights[r * cols + c] ?? 0);
     rowTextHeights.push(maxH);
   }
 
   const canvasWidth = cols * panelSize + (cols + 1) * padding;
-  const canvasHeight = rowTextHeights.reduce((sum, h) => sum + panelSize + h, 0)
+  const canvasHeight = rowImageHeights.reduce((sum, h, i) => sum + h + rowTextHeights[i], 0)
     + (rows + 1) * padding + titleHeight;
 
   checkedCanvasSize(canvasWidth * options.png.scale, canvasHeight * options.png.scale);
@@ -106,26 +128,28 @@ export async function renderComicCanvas(panels: ComicPanel[], title: string, opt
     if (!panel.imageUrl) continue;
 
     try {
-      const img = await loadImage(panel.imageUrl);
+      const img = loadedImages[i];
+      if (!img) continue;
       const col = i % cols;
       const row = Math.floor(i / cols);
       const x = padding + col * (panelSize + padding);
 
       // 在每行第一列时更新 accumulatedY（跳过第 0 行）
       if (col === 0 && row > 0) {
-        accumulatedY += panelSize + rowTextHeights[row - 1] + padding;
+        accumulatedY += rowImageHeights[row - 1] + rowTextHeights[row - 1] + padding;
       }
       const panelY = accumulatedY;
 
       // 绘制边框
       ctx.strokeStyle = "#e0e0e0";
       ctx.lineWidth = 2;
-      ctx.strokeRect(x - 1, panelY - 1, panelSize + 2, panelSize + 2);
+      const imageHeight = rowImageHeights[row];
+      ctx.strokeRect(x - 1, panelY - 1, panelSize + 2, imageHeight + 2);
 
       // 绘制图片
-      const scale = Math.min(panelSize / img.width, panelSize / img.height);
+      const scale = Math.min(panelSize / img.width, imageHeight / img.height);
       const width = img.width * scale, height = img.height * scale;
-      ctx.drawImage(img, x + (panelSize - width) / 2, panelY + (panelSize - height) / 2, width, height);
+      ctx.drawImage(img, x + (panelSize - width) / 2, panelY + (imageHeight - height) / 2, width, height);
 
       // 绘制面板编号
       ctx.fillStyle = "rgba(0, 0, 0, 0.6)";
@@ -139,7 +163,7 @@ export async function renderComicCanvas(panels: ComicPanel[], title: string, opt
 
       // 图片下方完整对话文字
       if ([panel.dialogue, panel.scene !== panel.dialogue ? panel.scene : ""].filter(Boolean).join(" — ")) {
-        const textY = panelY + panelSize + textPaddingY;
+        const textY = panelY + imageHeight + textPaddingY;
         ctx.textAlign = "left";
         ctx.fillStyle = "#333333";
         ctx.font = `bold ${fontSize}px 'Microsoft YaHei', 'PingFang SC', sans-serif`;

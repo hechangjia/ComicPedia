@@ -120,8 +120,12 @@ Requirements:
           prompt: String(item.prompt),
         }));
     }
-  } catch (e) {
-    console.error("[LLM] 无法解析角色 prompt JSON:", cleaned.substring(0, 300));
+  } catch {
+    console.error("[LLM] 角色 prompt 响应解析失败", {
+      responseLength: cleaned.length,
+      hasJsonBraces: cleaned.includes("{") && cleaned.includes("}"),
+      hasArrayBrackets: cleaned.includes("[") && cleaned.includes("]"),
+    });
   }
 
   // 解析失败时降级：为每个角色生成通用 prompt
@@ -262,8 +266,11 @@ export async function generateCharacterProfile(
       },
       tags: Array.isArray(parsed.tags) ? parsed.tags.map(String) : [],
     };
-  } catch (e) {
-    console.error("[LLM] 无法解析角色档案 JSON:", cleaned.substring(0, 300));
+  } catch {
+    console.error("[LLM] 角色档案响应解析失败", {
+      responseLength: cleaned.length,
+      hasJsonBraces: cleaned.includes("{") && cleaned.includes("}"),
+    });
     throw new Error("AI 返回格式异常，请重试");
   }
 }

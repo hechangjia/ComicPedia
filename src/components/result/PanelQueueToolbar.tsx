@@ -16,9 +16,12 @@ interface PanelQueueToolbarProps {
   onResumeQueue: () => void;
 }
 
-function renderQueueState(status: GenerateTask["status"]): string {
+function renderQueueState(status: GenerateTask["status"], summary?: TaskQueueSummary): string {
   if (status === "image_queue_running") return "队列进行中";
-  if (status === "image_queue_paused") return "队列已暂停";
+  if (status === "image_queue_paused") {
+    if ((summary?.failed ?? 0) + (summary?.attachFailed ?? 0) > 0) return "部分任务失败";
+    return "队列已暂停";
+  }
   return "等待入队";
 }
 
@@ -59,7 +62,7 @@ export function PanelQueueToolbar({
           <p className="text-sm font-medium">队列摘要</p>
           <div className="flex flex-wrap gap-2 text-xs text-muted-foreground">
             <span className="px-2 py-1 rounded-full bg-muted/70">
-              {renderQueueState(taskStatus)}
+              {renderQueueState(taskStatus, queueSummary)}
             </span>
             <span className="px-2 py-1 rounded-full bg-muted/70">
               待处理 {pendingPanels}

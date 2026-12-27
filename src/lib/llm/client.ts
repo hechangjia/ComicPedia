@@ -1,8 +1,16 @@
 import { modelRequestBody } from "../providers/modelRequestBody";
-import { modelEndpoint } from "../providers/endpoints";
+import { modelEndpoint, type ModelOperation } from "../providers/endpoints";
 import { PartialLLMConfig } from "../types";
 import { withRetry } from "../retryQueue";
-import { isUrlSafe, safeReadText, PROXY_TIMEOUT_MS } from "../security";
+import { isUrlSafe, PROXY_TIMEOUT_MS } from "../security";
+
+function getModelEndpoint(apiUrl: string, operation: ModelOperation): string {
+  try {
+    return modelEndpoint(apiUrl, operation);
+  } catch {
+    throw new Error("LLM API 地址无效，请检查配置");
+  }
+}
 
 /**
  * 检测是否在浏览器环境运行
@@ -30,13 +38,18 @@ async function fetchDirect(
     ...headers,
   };
 
-  return await fetch(targetUrl, {
-    method: "POST",
-    redirect: "error",
-    headers: forwardHeaders,
-    body: JSON.stringify(payload),
-    signal: AbortSignal.timeout(PROXY_TIMEOUT_MS),
-  });
+  try {
+    return await fetch(targetUrl, {
+      method: "POST",
+      redirect: "error",
+      headers: forwardHeaders,
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(PROXY_TIMEOUT_MS),
+    });
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") throw error;
+    throw new Error("无法连接 LLM API，请检查网络或配置");
+  }
 }
 
 /**
@@ -47,13 +60,20 @@ async function fetchProxy(
   targetUrl: string,
   headers: Record<string, string>,
   payload: unknown,
-  reference?: PartialLLMConfig
+  reference?: PartialLLMConfig,
+  signal?: AbortSignal,
 ): Promise<Response> {
-  return await fetch(proxyPath, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(modelRequestBody(reference, targetUrl, headers, payload)),
-  });
+  try {
+    return await fetch(proxyPath, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(modelRequestBody(reference, targetUrl, headers, payload)),
+      signal,
+    });
+  } catch {
+    if (signal?.aborted) throw new DOMException("请求已取消", "AbortError");
+    throw new Error("无法连接 LLM API，请检查网络或配置");
+  }
 }
 
 /**
@@ -107,6 +127,20 @@ export async function callLLM(prompt: string, overrides?: PartialLLMConfig): Pro
   return callOpenAICompatible(prompt, config);
 }
 
+async function readTextResponse(response: Response, provider: LLMConfig["provider"]): Promise<string> {
+  let data;
+  try {
+    data = await response.json();
+  } catch {
+    throw new Error("LLM API 返回了无效的 JSON 响应");
+  }
+  const content = provider === "anthropic" ? data?.content?.[0]?.text : data?.choices?.[0]?.message?.content;
+  if (typeof content !== "string") {
+    throw new Error("LLM API 响应缺少文字内容");
+  }
+  return content;
+}
+
 /** 调用 OpenAI 兼容 API (支持 OpenAI, DeepSeek, Groq, Together, 本地 Ollama 等) */
 export async function callOpenAICompatible(prompt: string, config: LLMConfig): Promise<string> {
   const requestBody = {
@@ -115,12 +149,9 @@ export async function callOpenAICompatible(prompt: string, config: LLMConfig): P
   };
 
   // 兼容只填根路径的情况（如 deepseek 仅填 https://api.deepseek.com/v1）
-  const normalizedUrl = modelEndpoint(config.apiUrl, "chat");
+  const normalizedUrl = getModelEndpoint(config.apiUrl, "chat");
 
   const doRequest = async () => {
-    console.log("[LLM] 请求 URL:", normalizedUrl);
-    console.log("[LLM] 请求 Model:", config.model);
-
     const response = await fetchLLM(
       normalizedUrl,
       config.apiKey ? { Authorization: `Bearer ${config.apiKey}` } : {},
@@ -128,24 +159,15 @@ export async function callOpenAICompatible(prompt: string, config: LLMConfig): P
     );
 
     if (!response.ok) {
-      const errorText = await (isBrowser() ? response.text() : safeReadText(response)).catch(() => "");
-      console.error("[LLM] 错误响应:", response.status, errorText);
-
-      // 对 429/5xx 进行重试
+      await response.body?.cancel().catch(() => {});
+      console.error("[LLM] 上游请求失败", { status: response.status });
       if (response.status === 429 || response.status >= 500) {
-        throw new Error(`LLM 暂时不可用: ${response.status} ${errorText}`);
+        throw new Error(`LLM 暂时不可用: ${response.status}`);
       }
-
-      // 4xx 属于配置/请求错误，直接返回具体信息以便用户修正
-      throw new Error(
-        `LLM API 错误 (${response.status})，请检查 api_url/model/key 是否正确。` +
-          (errorText ? ` 详情: ${errorText}` : "")
-      );
+      throw new Error(`LLM API 错误 (${response.status})，请检查 api_url/model/key 是否正确。`);
     }
 
-    const data = await response.json();
-    console.log("[LLM] 响应成功");
-    return data.choices[0].message.content;
+    return readTextResponse(response, "openai-compatible");
   };
 
   try {
@@ -170,7 +192,7 @@ export async function callAnthropic(prompt: string, config: LLMConfig): Promise<
     };
 
     const response = await fetchLLM(
-      modelEndpoint(config.apiUrl, "messages"),
+      getModelEndpoint(config.apiUrl, "messages"),
       {
         "x-api-key": config.apiKey,
         "anthropic-version": "2023-06-01",
@@ -179,18 +201,15 @@ export async function callAnthropic(prompt: string, config: LLMConfig): Promise<
     );
 
     if (!response.ok) {
-      const errorText = await (isBrowser() ? response.text() : safeReadText(response)).catch(() => "");
-      console.error("[LLM] 错误响应:", response.status, errorText);
-
+      await response.body?.cancel().catch(() => {});
+      console.error("[LLM] Anthropic 上游请求失败", { status: response.status });
       if (response.status === 429 || response.status >= 500) {
-        throw new Error(`LLM 暂时不可用: ${response.status} ${errorText}`);
+        throw new Error(`LLM 暂时不可用: ${response.status}`);
       }
-
-      throw new Error(`Anthropic API 错误: ${response.status} ${errorText}`);
+      throw new Error(`Anthropic API 错误: ${response.status}`);
     }
 
-    const data = await response.json();
-    return data.content[0].text;
+    return readTextResponse(response, "anthropic");
   };
 
   try {
@@ -223,7 +242,9 @@ async function parseSSEStream(
 
   try {
     while (true) {
-      const { done, value } = await reader.read();
+      const { done, value } = await reader.read().catch(() => {
+        throw new Error("读取 LLM 流式响应失败");
+      });
       if (done) break;
 
       buffer += decoder.decode(value, { stream: true });
@@ -243,6 +264,9 @@ async function parseSSEStream(
         } catch {
           // Ignore malformed SSE data only, not exceptions from the consumer.
           continue;
+        }
+        if (parsed?.error || parsed?.type === "error") {
+          throw new Error("LLM 上游流式生成失败");
         }
         const text = provider === "anthropic"
           ? (parsed?.type === "content_block_delta" ? parsed.delta?.text : undefined)
@@ -275,22 +299,16 @@ export async function callOpenAICompatibleStream(
     messages: [{ role: "user", content: prompt }],
   };
 
-  const normalizedUrl = modelEndpoint(config.apiUrl, "chat");
-
-  console.log("[LLM Stream] 请求 URL:", normalizedUrl);
+  const normalizedUrl = getModelEndpoint(config.apiUrl, "chat");
 
   const response = isBrowser()
-    ? await fetch("/api/llm-stream", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(modelRequestBody(config, normalizedUrl, { Authorization: `Bearer ${config.apiKey}` }, requestBody)),
-        signal,
-      })
+    ? await fetchProxy("/api/llm-stream", normalizedUrl, { Authorization: `Bearer ${config.apiKey}` }, requestBody, config, signal)
     : await fetchDirect(normalizedUrl, { Authorization: `Bearer ${config.apiKey}` }, requestBody);
 
   if (!response.ok) {
-    const errorText = await response.text().catch(() => "");
-    throw new Error(`LLM 流式响应错误 (${response.status}): ${errorText}`);
+    await response.body?.cancel().catch(() => {});
+    console.error("[LLM Stream] 上游请求失败", { status: response.status });
+    throw new Error(`LLM 流式响应错误 (${response.status})`);
   }
 
   if (!response.body) {
@@ -315,14 +333,11 @@ export async function callAnthropicStream(
   };
 
   const response = isBrowser()
-    ? await fetch("/api/llm-stream", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(modelRequestBody(config, modelEndpoint(config.apiUrl, "messages"), { "x-api-key": config.apiKey, "anthropic-version": "2023-06-01" }, payload)),
-        signal,
-      })
+    ? await fetchProxy("/api/llm-stream", getModelEndpoint(config.apiUrl, "messages"), {
+        "x-api-key": config.apiKey, "anthropic-version": "2023-06-01",
+      }, payload, config, signal)
     : await fetchDirect(
-        modelEndpoint(config.apiUrl, "messages"),
+        getModelEndpoint(config.apiUrl, "messages"),
         {
           "x-api-key": config.apiKey,
           "anthropic-version": "2023-06-01",
@@ -331,8 +346,9 @@ export async function callAnthropicStream(
       );
 
   if (!response.ok) {
-    const errorText = await response.text().catch(() => "");
-    throw new Error(`Anthropic 流式响应错误 (${response.status}): ${errorText}`);
+    await response.body?.cancel().catch(() => {});
+    console.error("[Anthropic Stream] 上游请求失败", { status: response.status });
+    throw new Error(`Anthropic 流式响应错误 (${response.status})`);
   }
 
   if (!response.body) {
@@ -357,7 +373,7 @@ export async function callOpenAIWithMessages(
     temperature: 0.3,
   };
 
-  const normalizedUrl = modelEndpoint(config.apiUrl, "chat");
+  const normalizedUrl = getModelEndpoint(config.apiUrl, "chat");
 
   const doRequest = async () => {
     const response = await fetchLLM(
@@ -367,15 +383,15 @@ export async function callOpenAIWithMessages(
     );
 
     if (!response.ok) {
-      const errorText = await (isBrowser() ? response.text() : safeReadText(response)).catch(() => "");
+      await response.body?.cancel().catch(() => {});
+      console.error("[LLM] 上游请求失败", { status: response.status });
       if (response.status === 429 || response.status >= 500) {
-        throw new Error(`LLM 暂时不可用: ${response.status} ${errorText}`);
+        throw new Error(`LLM 暂时不可用: ${response.status}`);
       }
-      throw new Error(`LLM API 错误 (${response.status}): ${errorText}`);
+      throw new Error(`LLM API 错误 (${response.status})`);
     }
 
-    const data = await response.json();
-    return data.choices[0].message.content;
+    return readTextResponse(response, "openai-compatible");
   };
 
   return await withRetry(doRequest, { maxRetries: 3, baseDelay: 1200, maxDelay: 15000 });
@@ -397,7 +413,7 @@ export async function callAnthropicWithMessages(
     };
 
     const response = await fetchLLM(
-      modelEndpoint(config.apiUrl, "messages"),
+      getModelEndpoint(config.apiUrl, "messages"),
       {
         "x-api-key": config.apiKey,
         "anthropic-version": "2023-06-01",
@@ -406,15 +422,15 @@ export async function callAnthropicWithMessages(
     );
 
     if (!response.ok) {
-      const errorText = await (isBrowser() ? response.text() : safeReadText(response)).catch(() => "");
+      await response.body?.cancel().catch(() => {});
+      console.error("[LLM] Anthropic 上游请求失败", { status: response.status });
       if (response.status === 429 || response.status >= 500) {
-        throw new Error(`LLM 暂时不可用: ${response.status} ${errorText}`);
+        throw new Error(`LLM 暂时不可用: ${response.status}`);
       }
-      throw new Error(`Anthropic API 错误: ${response.status} ${errorText}`);
+      throw new Error(`Anthropic API 错误: ${response.status}`);
     }
 
-    const data = await response.json();
-    return data.content[0].text;
+    return readTextResponse(response, "anthropic");
   };
 
   return await withRetry(doRequest, { maxRetries: 3, baseDelay: 1200, maxDelay: 15000 });

@@ -50,7 +50,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    console.error("[Image Proxy] Error:", error);
+    console.error("[Image Proxy] Request failed");
 
     if (error instanceof Error && error.name === "TimeoutError") {
       return NextResponse.json({ error: "Request timeout, please try again" }, { status: 504 });

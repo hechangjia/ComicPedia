@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { GenerateTask } from "@/lib/types";
 
 async function loadSubscriptionHelpers() {
   return import("@/hooks/useTaskSubscription");
@@ -27,6 +28,14 @@ describe("useTaskSubscription helpers", () => {
     expect(getPollingInterval({ status: "calibrating" } as never)).toBe(2000);
   });
 
+  it("rejects an older polling snapshot", async () => {
+    const { shouldAcceptPolledTask } = await loadSubscriptionHelpers();
+    const current = { status: "image_queue_running", updatedAt: new Date("2026-12-27T07:00:02Z") } as Pick<GenerateTask, "status" | "updatedAt">;
+    const older = { status: "completed", updatedAt: new Date("2026-12-27T07:00:01Z") } as Pick<GenerateTask, "status" | "updatedAt">;
+    expect(shouldAcceptPolledTask(current as GenerateTask, older as GenerateTask)).toBe(false);
+    expect(shouldAcceptPolledTask(current as GenerateTask, { ...older, updatedAt: new Date("2026-12-27T07:00:02Z") } as GenerateTask)).toBe(true);
+  });
+
   it("keeps polling after a temporary missing task read", async () => {
     const { shouldContinuePollingAfterRead } = await loadSubscriptionHelpers();
     expect(shouldContinuePollingAfterRead(undefined)).toBe(true);
@@ -46,6 +55,16 @@ describe("useTaskSubscription helpers", () => {
   });
 });
 
+describe("useTaskSubscription polling decisions", () => {
+  it("keeps polling when a stale terminal read is rejected", async () => {
+    const { shouldAcceptPolledTask, shouldContinuePollingAfterRead } = await loadSubscriptionHelpers();
+    const current = { status: "image_queue_running", updatedAt: new Date("2026-12-27T07:00:02Z") } as GenerateTask;
+    const stale = { status: "completed", updatedAt: new Date("2026-12-27T07:00:01Z") } as GenerateTask;
+    expect(shouldAcceptPolledTask(current, stale)).toBe(false);
+    expect(shouldContinuePollingAfterRead(stale)).toBe(false);
+  });
+});
+
 describe("useTaskSubscription polling control flow", () => {
   beforeEach(() => {
     vi.useFakeTimers();
@@ -57,16 +76,28 @@ describe("useTaskSubscription polling control flow", () => {
     vi.resetModules();
   });
 
-  it("reschedules polling when the first read is missing and updates on the next read", async () => {
+  it.each(["missing", "error", "stale-store", "stale-ref"] as const)("reschedules polling after %s and accepts the next fresh read", async (scenario) => {
     vi.resetModules();
 
+    const currentTask = {
+      id: "task-missing-retry",
+      status: "image_queue_running",
+      updatedAt: new Date("2026-12-27T07:00:02Z"),
+    } as GenerateTask;
     const secondTask = {
       id: "task-missing-retry",
       status: "failed",
-    };
-    const getTaskMock = vi.fn()
-      .mockResolvedValueOnce(undefined)
-      .mockResolvedValueOnce(secondTask);
+      updatedAt: new Date("2026-12-27T07:00:03Z"),
+    } as GenerateTask;
+    const getTaskMock = vi.fn();
+    if (scenario === "error") {
+      getTaskMock.mockRejectedValueOnce(new Error("temporary read failure"));
+    } else if (scenario.startsWith("stale")) {
+      getTaskMock.mockResolvedValueOnce({ ...currentTask, status: "completed", updatedAt: new Date("2026-12-27T07:00:01Z") });
+    } else {
+      getTaskMock.mockResolvedValueOnce(undefined);
+    }
+    getTaskMock.mockResolvedValueOnce(secondTask);
     const recoverZombieTaskMock = vi.fn().mockResolvedValue(undefined);
     const reconcileTaskLifecycleMock = vi.fn().mockResolvedValue(undefined);
     const shouldAttemptOffPageReconcileMock = vi.fn(() => false);
@@ -76,7 +107,7 @@ describe("useTaskSubscription polling control flow", () => {
     });
     const updateTaskMock = vi.fn();
     const storeState = {
-      tasks: {} as Record<string, unknown>,
+      tasks: (scenario === "stale-store" ? { [currentTask.id]: currentTask } : {}) as Record<string, unknown>,
     };
 
     vi.doMock("react", () => ({
@@ -84,7 +115,7 @@ describe("useTaskSubscription polling control flow", () => {
         effect();
       },
       useRef: (value: unknown) => ({ current: value }),
-      useState: <T,>(initial: T) => [initial, vi.fn()] as const,
+      useState: <T,>(initial: T) => [initial === null && scenario === "stale-ref" ? currentTask : initial, vi.fn()] as const,
     }));
 
     vi.doMock("@/lib/client/db", () => ({

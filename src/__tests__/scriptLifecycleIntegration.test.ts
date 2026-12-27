@@ -6,9 +6,14 @@ import {
   deleteTask,
   getTaskById,
   listReplayableScriptTasks,
+  listTaskJobsByTaskId,
   patchTask,
+  retryFailedScriptTask,
+  saveConfig,
   upsertTask,
 } from "@/lib/server/db";
+import { createEmptyUserConfig } from "@/lib/config/userConfig";
+import { buildServerScriptReplayPayload } from "@/lib/server/taskOrchestrator/replay";
 import { runResearchAndScriptTask } from "@/lib/server/taskOrchestrator/scriptRunner";
 import type { GenerateRequest, GenerateTask } from "@/lib/types";
 
@@ -27,6 +32,7 @@ const script = {
     },
   ],
 };
+const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aY9sAAAAASUVORK5CYII=";
 async function upstream() {
   const requests: Array<{
     response: http.ServerResponse;
@@ -57,6 +63,10 @@ async function upstream() {
       res.end(
         `data: ${JSON.stringify({ choices: [{ delta: { content: JSON.stringify(script) } }] })}\n\ndata: [DONE]\n\n`,
       );
+    },
+    finishImage(index: number) {
+      requests[index].response.writeHead(200, { "Content-Type": "application/json" });
+      requests[index].response.end(JSON.stringify({ data: [{ b64_json: PNG }] }));
     },
     close: () =>
       new Promise<void>((resolve) => {
@@ -92,6 +102,53 @@ function seed(id: string, url: string) {
   return request;
 }
 describe("script lifecycle real HTTP and SQLite integration", () => {
+  it("replays a failed script once and automatically completes its durable image jobs", async () => {
+    const host = await upstream();
+    const id = "http-auto-image";
+    let running: Promise<void> | undefined;
+    const credential = "synthetic-test-key";
+    try {
+      saveConfig({
+        ...createEmptyUserConfig(),
+        imageConfigs: [{
+          id: "synthetic-image", name: "Synthetic", provider: "custom", apiUrl: host.url,
+          model: "synthetic", apiKey: credential, size: "1024x1024", endpointType: "images",
+        }],
+      });
+      const request: GenerateRequest = {
+        ...seed(id, host.url),
+        imageConfigId: "synthetic-image",
+        presetSnapshot: { presetId: "test", pauseAfterScript: false, lightCheckMode: "off" },
+      };
+      upsertTask({
+        ...getTaskById(id)!,
+        serverScriptReplay: buildServerScriptReplayPayload(request),
+        status: "failed",
+        error: "synthetic failure",
+        tags: ["keep-retry"],
+      });
+      expect(retryFailedScriptTask(id)?.task).toMatchObject({ id, status: "created", tags: ["keep-retry"] });
+      expect(retryFailedScriptTask(id)).toBeNull();
+      running = runResearchAndScriptTask(id, request);
+      await vi.waitFor(() => expect(host.requests).toHaveLength(1));
+      host.finish(0);
+      await vi.waitFor(() => expect(host.requests).toHaveLength(2));
+      expect(listTaskJobsByTaskId(id)).toHaveLength(1);
+      expect(JSON.stringify(listTaskJobsByTaskId(id))).not.toContain(credential);
+      host.finishImage(1);
+      await vi.waitFor(() => expect(getTaskById(id)).toMatchObject({
+        status: "completed",
+        progress: 100,
+        tags: ["keep-retry"],
+        script: { panels: [{ status: "completed", imageUrl: expect.stringMatching(/^file:\/\//) }] },
+      }));
+      expect(retryFailedScriptTask(id)).toBeNull();
+    } finally {
+      deleteTask(id);
+      await host.close();
+      await running?.catch(() => {});
+    }
+  });
   it("keeps replay data and concurrent tags through a real SSE generation", async () => {
     const host = await upstream();
     let running: Promise<void> | undefined;

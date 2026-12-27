@@ -9,6 +9,7 @@ import type { GenerateTask, Character, CharacterRelation, UserAPIConfigV2, Comic
 import { addEpisode, type Series } from "@/lib/series";
 import type { ServerScriptReplayPayload } from "@/lib/server/taskOrchestrator/replay";
 import { DEFAULT_TASK_ORIGIN, inferTaskOrigin, normalizeTaskOrigin } from "@/lib/taskOrigin";
+import { isJsonObject, validateGenerateRequest } from "./requestValidation";
 
 // ============================================================
 // SQLite 数据库初始化（单例）
@@ -681,7 +682,7 @@ function rowToTaskSummary(row: TaskSummaryRow): TaskListItem {
   };
 }
 
-export function upsertTask(task: GenerateTask): void {
+export function upsertTask(task: GenerateTask & { serverScriptReplay?: ServerScriptReplayPayload }): void {
   stmtInsertTask.run(taskToRow(task));
 }
 
@@ -782,6 +783,57 @@ export function listReplayableScriptTasks(): Array<{
       replayPayload,
     }];
   });
+}
+
+/** The detail endpoint and the write transaction must agree on eligibility. */
+function getRetryableScriptReplay(id: string): { metadata: Record<string, unknown>; replayPayload: ServerScriptReplayPayload } | null {
+  const row = stmtGetTask.get(id) as Record<string, unknown> | undefined;
+  if (!row || row.status !== "failed") return null;
+  const metadata = safeJsonParse<Record<string, unknown>>(row.metadata as string | null) ?? {};
+  const replayPayload = metadata.serverScriptReplay as ServerScriptReplayPayload | undefined;
+  if (!isJsonObject(replayPayload?.request) || validateGenerateRequest(replayPayload.request)) return null;
+  // A failed script can only be replayed before any image work has been
+  // materialized. Reusing a task with existing jobs could duplicate output.
+  const script = rowToTask(row).script;
+  if (stmtListTaskJobsByTaskId.get(id) || (script && (!Array.isArray(script.panels)
+    || script.panels.some((panel) => !panel || panel.imageUrl || panel.imageVersions?.length)))) return null;
+  const config = getConfig();
+  if (replayPayload.llm?.configId
+    ? !config?.llmConfigs.some((item) => item.id === replayPayload.llm?.configId)
+    : !replayPayload.llm?.fallback?.apiUrl) return null;
+  const requestNeedsImage = Boolean(replayPayload.request.imageConfigId || replayPayload.image);
+  if (requestNeedsImage && (replayPayload.image?.configId
+    ? !config?.imageConfigs.some((item) => item.id === replayPayload.image?.configId)
+    : !replayPayload.image?.fallback?.apiUrl)) return null;
+  return { metadata, replayPayload };
+}
+
+export function canRetryFailedScriptTask(id: string): boolean {
+  return Boolean(getRetryableScriptReplay(id));
+}
+
+export function retryFailedScriptTask(id: string): { task: GenerateTask; replayPayload: ServerScriptReplayPayload } | null {
+  return db.transaction(() => {
+    const retryable = getRetryableScriptReplay(id);
+    if (!retryable) return null;
+    const { metadata, replayPayload } = retryable;
+
+    const nextMetadata = { ...metadata };
+    delete nextMetadata.serverScriptRunId;
+    for (const key of SCRIPT_METADATA_FIELDS) {
+      if (key !== "generationConfig" && key !== "presetSnapshot") delete nextMetadata[key];
+    }
+    const updatedAt = new Date().toISOString();
+    db.prepare(`
+      UPDATE tasks
+      SET status = 'created', progress = 0, script = NULL, error = NULL,
+          metadata = @metadata, updated_at = @updatedAt
+      WHERE id = @id AND status = 'failed'
+    `).run({ id, metadata: JSON.stringify(nextMetadata), updatedAt });
+    const nextRow = stmtGetTask.get(id) as Record<string, unknown> | undefined;
+    if (!nextRow || nextRow.status !== "created") return null;
+    return { task: rowToTask(nextRow), replayPayload };
+  }).immediate();
 }
 
 export function getTasksPaginated(page: number = 1, pageSize: number = 50): { tasks: GenerateTask[]; total: number } {

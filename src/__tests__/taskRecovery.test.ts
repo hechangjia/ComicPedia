@@ -255,12 +255,49 @@ describe("task recovery", () => {
       paused: 1,
       failed: 0,
       attachFailed: 0,
-      completed: 1,
+      completed: 0,
       calibrationPending: 0,
     });
     expect(state.listJobs("task-recovery")).toEqual([
       expect.objectContaining({ id: "job-image-history", kind: "panel_image", status: "completed" }),
       expect.objectContaining({ id: "job-deep-review", kind: "deep_review", status: "paused" }),
+    ]);
+  });
+
+  it("keeps a newly started image queue ahead of a historical failed review", async () => {
+    state.setTask(makeTask({
+      status: "image_queue_running",
+    }));
+    state.setJobs("task-recovery", [
+      makeJob({
+        id: "job-image-active",
+        panelIndex: 1,
+        status: "queued",
+      }),
+      makeJob({
+        id: "job-review-history",
+        kind: "deep_review",
+        status: "failed",
+        lastError: "previous review failed",
+      }),
+    ]);
+
+    const { reconcileTaskJobs } = await import("@/lib/server/taskOrchestrator/reconcile");
+    const reconciledTask = await reconcileTaskJobs("task-recovery");
+
+    expect(reconciledTask.status).toBe("image_queue_paused");
+    expect(reconciledTask.queueSummary).toEqual({
+      queued: 0,
+      running: 0,
+      paused: 1,
+      failed: 0,
+      attachFailed: 0,
+      completed: 0,
+      calibrationPending: 0,
+    });
+    expect(state.listJobs("task-recovery")).toEqual([
+      expect.objectContaining({ id: "job-image-active", status: "paused" }),
+      expect.objectContaining({ id: "job-review-history", status: "failed" }),
     ]);
   });
 
@@ -368,7 +405,7 @@ describe("task recovery", () => {
       paused: 0,
       failed: 0,
       attachFailed: 0,
-      completed: 1,
+      completed: 0,
       calibrationPending: 0,
     });
     expect(state.listJobs("task-recovery")).toEqual([

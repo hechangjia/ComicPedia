@@ -1,29 +1,41 @@
-import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 
-const isUrlSafeMock = vi.fn();
-const sanitizeProxyErrorMock = vi.fn();
-const fetchMock = vi.fn();
-const originalFetch = globalThis.fetch;
+const { isUrlSafeMock, sanitizeProxyErrorMock, downloadProviderImageMock, ImageGenerationServiceErrorMock } = vi.hoisted(() => {
+  class ImageGenerationServiceErrorMock extends Error {
+    status: number;
+    constructor(message: string, status: number) {
+      super(message);
+      this.status = status;
+    }
+  }
+  return {
+    isUrlSafeMock: vi.fn(),
+    sanitizeProxyErrorMock: vi.fn(),
+    downloadProviderImageMock: vi.fn(),
+    ImageGenerationServiceErrorMock,
+  };
+});
 
 vi.mock("@/lib/security", () => ({
   isUrlSafe: isUrlSafeMock,
   sanitizeProxyError: sanitizeProxyErrorMock,
 }));
 
+vi.mock("@/lib/server/imageGenerationService", () => ({
+  downloadProviderImage: downloadProviderImageMock,
+  ImageGenerationServiceError: ImageGenerationServiceErrorMock,
+}));
+
 describe("/api/proxy-image POST", () => {
   beforeEach(() => {
     isUrlSafeMock.mockReset();
     sanitizeProxyErrorMock.mockReset();
-    fetchMock.mockReset();
-    globalThis.fetch = fetchMock as typeof fetch;
+    downloadProviderImageMock.mockReset();
     isUrlSafeMock.mockReturnValue({ safe: true });
     sanitizeProxyErrorMock.mockReturnValue("认证失败，请检查 API Key 是否正确");
   });
 
-  afterAll(() => {
-    globalThis.fetch = originalFetch;
-  });
 
   it("requires a url", async () => {
     const { POST } = await import("@/app/api/proxy-image/route");
@@ -51,11 +63,11 @@ describe("/api/proxy-image POST", () => {
 
     expect(response.status).toBe(400);
     await expect(response.json()).resolves.toEqual({ error: "目标地址不允许访问" });
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(downloadProviderImageMock).not.toHaveBeenCalled();
   });
 
   it("returns 502 with sanitized error when all fetch strategies fail", async () => {
-    fetchMock.mockRejectedValue(new Error("network failed"));
+    downloadProviderImageMock.mockResolvedValue(null);
 
     const { POST } = await import("@/app/api/proxy-image/route");
     const request = new NextRequest("http://localhost:3000/api/proxy-image", {
@@ -73,10 +85,9 @@ describe("/api/proxy-image POST", () => {
   });
 
   it("returns binary image responses with cache disabled", async () => {
-    fetchMock.mockResolvedValue({
-      ok: true,
-      headers: new Headers({ "content-type": "image/webp" }),
-      arrayBuffer: vi.fn().mockResolvedValue(new Uint8Array([1, 2, 3]).buffer),
+    downloadProviderImageMock.mockResolvedValue({
+      buffer: new Uint8Array([1, 2, 3]).buffer,
+      contentType: "image/webp",
     });
 
     const { POST } = await import("@/app/api/proxy-image/route");
@@ -94,11 +105,7 @@ describe("/api/proxy-image POST", () => {
   });
 
   it("rejects oversized images", async () => {
-    fetchMock.mockResolvedValue({
-      ok: true,
-      headers: new Headers({ "content-type": "image/png" }),
-      arrayBuffer: vi.fn().mockResolvedValue({ byteLength: 20 * 1024 * 1024 + 1 }),
-    });
+    downloadProviderImageMock.mockRejectedValue(new ImageGenerationServiceErrorMock("Image too large", 413));
 
     const { POST } = await import("@/app/api/proxy-image/route");
     const request = new NextRequest("http://localhost:3000/api/proxy-image", {

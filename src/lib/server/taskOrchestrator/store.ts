@@ -27,7 +27,7 @@ function nextIsoTimestamp(): string {
   return new Date(timestampMs).toISOString();
 }
 
-export async function createTaskJob(input: CreateTaskJobInput): Promise<TaskJobRecord> {
+export function buildTaskJob(input: CreateTaskJobInput): TaskJobRecord {
   const now = nextIsoTimestamp();
   const job: TaskJobRecord = {
     id: randomUUID(),
@@ -45,6 +45,11 @@ export async function createTaskJob(input: CreateTaskJobInput): Promise<TaskJobR
     createdAt: now,
     updatedAt: now,
   };
+  return job;
+}
+
+export async function createTaskJob(input: CreateTaskJobInput): Promise<TaskJobRecord> {
+  const job = buildTaskJob(input);
   upsertTaskJob(job);
   return job;
 }

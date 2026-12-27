@@ -312,6 +312,7 @@ describe("page navigation render", () => {
       handleRefVersionChange: vi.fn(),
       handleRefEntriesChange: vi.fn(),
       handleRegenerateScript: vi.fn(),
+      handleRetryScript: vi.fn(),
       handleChangeStyle: vi.fn(),
       handleReorder: vi.fn(),
       handleVlmRetry: vi.fn(),
@@ -386,8 +387,8 @@ describe("page navigation render", () => {
 
     const html = renderToStaticMarkup(React.createElement(ResultPage));
 
-    expect(html).toContain("离页后图片生成已暂停。");
-    expect((html.match(/继续生成/g) ?? []).length).toBe(1);
+    expect(html).toContain("图片队列已暂停，可继续生成。");
+    expect((html.match(/aria-label="继续图片生成"/g) ?? []).length).toBe(1);
     expect(html).not.toContain("恢复队列");
     expect(html).not.toContain("离页后深度评审已暂停。");
   });
@@ -446,6 +447,49 @@ describe("page navigation render", () => {
     const html = renderToStaticMarkup(React.createElement(ResultPage));
 
     expect(html).not.toContain("脚本待审");
+  });
+
+  it.each([
+    [true, true],
+    [false, false],
+  ])("shows failed script retry according to server capability %s", (canRetryScript, showRetry) => {
+    useTaskSubscriptionMock.mockReturnValue({
+      task: { ...makeResultTask({ status: "failed", script: undefined }), canRetryScript },
+      setTask: vi.fn(),
+      error: "",
+    });
+
+    const html = renderToStaticMarkup(React.createElement(ResultPage));
+    expect(html.includes("重新生成分镜")).toBe(showRetry);
+  });
+
+  it("shows failure guidance instead of pause guidance when queue has failed jobs", () => {
+    useTaskSubscriptionMock.mockReturnValue({
+      task: makeResultTask({ status: "image_queue_paused", queueSummary: { queued: 0, running: 0, paused: 0, failed: 1, attachFailed: 0, completed: 1, calibrationPending: 0 } }),
+      setTask: vi.fn(), error: "",
+    });
+    const html = renderToStaticMarkup(React.createElement(ResultPage));
+    expect(html).toContain("有 1 个面板需要重试");
+    expect(html).toContain("生成超时或图片未能保存");
+    expect(html).not.toContain("继续生成");
+  });
+
+  it.each([
+    ["attach failed", "image_queue_paused", { failed: 0, attachFailed: 1, paused: 0 }, true],
+    ["mixed paused", "image_queue_paused", { failed: 1, attachFailed: 1, paused: 1 }, true],
+    ["running", "image_queue_running", { failed: 1, attachFailed: 0, paused: 0 }, false],
+  ] as const)("shows the single retry action for %s only in paused failure state", (_label, status, counts, showRetry) => {
+    useTaskSubscriptionMock.mockReturnValue({
+      task: makeResultTask({ status, queueSummary: { queued: 0, running: 0, paused: counts.paused, failed: counts.failed, attachFailed: counts.attachFailed, completed: 1, calibrationPending: 0 } }),
+      setTask: vi.fn(), error: "",
+    });
+    const html = renderToStaticMarkup(React.createElement(ResultPage));
+    const retryButtons = [...html.matchAll(/<button[^>]*>重试失败面板<\/button>/g)];
+    expect(retryButtons).toHaveLength(showRetry ? 1 : 0);
+    if (showRetry) {
+      expect(retryButtons[0][0]).not.toContain(' disabled=""');
+      expect(html).not.toContain('aria-label="继续图片生成"');
+    }
   });
 
   it("does not expose failed-panel retry actions while the image queue is paused", () => {

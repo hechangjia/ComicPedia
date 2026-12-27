@@ -1,0 +1,242 @@
+import { expect, test as base, type APIRequestContext, type Page } from "@playwright/test";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { randomUUID } from "node:crypto";
+import type { GenerateTask, UserAPIConfigV2 } from "../src/lib/types";
+
+const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+const panels = [
+  { id: 1, scene: "英雄站在桥边", dialogue: "风起了。", action: "standing by a bridge", shot: "wide shot" },
+  { id: 2, scene: "英雄走入城门", dialogue: "我们出发。", action: "entering a city gate", shot: "close-up" },
+];
+const characterDescription = "[Hero: young Chinese traveler, dark hair, blue robe]";
+const script = JSON.stringify({
+  title: "离线测试小说",
+  characterDescription,
+  style: "manga",
+  panels: panels.map(({ id, scene, dialogue, action, shot }) => ({
+    id, scene, dialogue,
+    imagePrompt: `${characterDescription} ${action}, ${shot}, detailed stone architecture and soft evening light, full color manga, no visible text`,
+  })),
+});
+const visionScore = JSON.stringify({
+  textImageAlignment: 9, styleAdherence: 9, artifactScore: 9, compositionQuality: 9, issues: [],
+});
+
+function json(response: ServerResponse, body: unknown, status = 200) {
+  response.writeHead(status, { "content-type": "application/json" });
+  response.end(JSON.stringify(body));
+}
+
+interface ModelRequest {
+  model?: string;
+  stream?: boolean;
+  messages?: Array<{ content?: string | Array<{ type: string }> }>;
+  prompt?: string;
+}
+
+async function readBody(request: IncomingMessage): Promise<ModelRequest> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of request) chunks.push(Buffer.from(chunk));
+  return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+}
+
+interface Provider {
+  imageRequests: number[];
+  streams: number;
+  visualChecks: number;
+  failSecondImage: boolean;
+  failScript: boolean;
+}
+
+const test = base.extend<{ provider: Provider }>({
+  provider: async ({ request }, provide) => {
+    const provider: Provider = {
+      imageRequests: [], streams: 0, visualChecks: 0, failSecondImage: false, failScript: false,
+    };
+    const server = createServer(async (incoming, response) => {
+      if (incoming.method !== "POST") {
+        return json(response, { error: "Unknown offline endpoint" }, 404);
+      }
+      const body = await readBody(incoming);
+      if (incoming.url === "/v1/chat/completions") {
+        const hasImage = body.messages?.some(({ content }) =>
+          Array.isArray(content) && content.some((part) => part.type === "image_url"));
+        if (hasImage) {
+          provider.visualChecks++;
+          return json(response, { choices: [{ message: { content: visionScore } }] });
+        }
+        if (body.stream) provider.streams++;
+        if (provider.failScript) {
+          if (!body.stream) return json(response, { choices: [{ message: { content: "Invalid comic script" } }] });
+          return json(response, { error: "Offline streaming error" }, 503);
+        }
+        if (!body.stream) return json(response, { choices: [{ message: { content: script } }] });
+        response.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
+        const midpoint = Math.floor(script.length / 2);
+        for (const content of [script.slice(0, midpoint), script.slice(midpoint)]) {
+          response.write(`data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\n`);
+        }
+        return response.end("data: [DONE]\n\n");
+      }
+      if (incoming.url === "/v1/images/generations") {
+        const index = panels.findIndex(({ action }) => body.prompt?.includes(action));
+        provider.imageRequests.push(index);
+        if (index === 1 && provider.failSecondImage) {
+          return json(response, { error: "Offline image service unavailable" }, 503);
+        }
+        return json(response, { data: [{ b64_json: PNG }] });
+      }
+      return json(response, { error: "Unknown offline endpoint" }, 404);
+    });
+
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", resolve);
+    });
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Offline model server has no TCP address");
+
+    try {
+      const configResponse = await request.get("/api/config");
+      expect(configResponse.ok()).toBeTruthy();
+      const config: UserAPIConfigV2 = await configResponse.json();
+      const connection = { provider: "custom" as const, apiUrl: `http://127.0.0.1:${address.port}`, apiKey: "" };
+      const llm = { ...connection, id: randomUUID(), name: "Offline LLM", model: "offline-text", protocolType: "openai-compatible" as const };
+      const image = { ...connection, id: randomUUID(), name: "Offline Image", model: "offline-image", size: "1x1", endpointType: "images" as const };
+      const saved = {
+        ...config,
+        llmConfigs: [...config.llmConfigs, llm],
+        imageConfigs: [...config.imageConfigs, image],
+        activeLLMId: llm.id,
+        activeImageId: image.id,
+        activeVLMId: null,
+      };
+      const put = await request.put("/api/config", { headers: { "if-match": configResponse.headers().etag }, data: saved });
+      expect(put.ok()).toBeTruthy();
+
+      try {
+        await provide(provider);
+      } finally {
+        const current = await request.get("/api/config");
+        const restored = await request.put("/api/config", { headers: { "if-match": current.headers().etag }, data: config });
+        expect(restored.ok()).toBeTruthy();
+      }
+    } finally {
+      await new Promise<void>((resolve) => {
+        server.close(() => resolve());
+        server.closeAllConnections();
+      });
+    }
+  },
+});
+
+test.setTimeout(90_000);
+
+async function createNovel(page: Page): Promise<string> {
+  await page.goto("/create?mode=novel");
+  await page.getByPlaceholder(/粘贴小说中的精彩片段/).fill("英雄走过桥边，进入城门。");
+  await page.getByPlaceholder("自定义").fill("2");
+  await page.getByLabel("生成预设").selectOption("one-click-full");
+  await page.getByRole("button", { name: "生成小说场景漫画" }).click();
+  await expect(page).toHaveURL(/\/result\/[^/]+$/);
+  return new URL(page.url()).pathname.split("/").pop()!;
+}
+
+async function readTask(request: APIRequestContext, id: string): Promise<GenerateTask> {
+  const response = await request.get(`/api/tasks/${id}`);
+  expect(response.status()).toBe(200);
+  return response.json();
+}
+
+async function waitForTask(request: APIRequestContext, id: string, status: GenerateTask["status"]) {
+  await expect.poll(async () => (await readTask(request, id)).status, { timeout: 30_000 }).toBe(status);
+  return readTask(request, id);
+}
+
+async function expectPersistedImages(page: Page) {
+  await page.reload();
+  for (const { scene } of panels) {
+    const image = page.getByRole("img", { name: scene, exact: true });
+    await expect(image).toBeVisible();
+    await expect(image).toHaveAttribute("src", /^\/api\/images\//);
+    await image.evaluate((element: HTMLImageElement) => element.decode());
+  }
+}
+
+test("creates a two-panel novel, saves both visual scores and renders PNG and PDF previews", async ({ page, request, provider }) => {
+  const id = await createNovel(page);
+  const task = await waitForTask(request, id, "completed");
+  expect(provider.streams).toBe(1);
+  expect(provider.imageRequests.toSorted()).toEqual([0, 1]);
+  expect(provider.visualChecks).toBe(2);
+  expect(task.panelReview).toMatchObject([
+    { panelIndex: 0, score: 9, status: "reviewed" },
+    { panelIndex: 1, score: 9, status: "reviewed" },
+  ]);
+  await expectPersistedImages(page);
+
+  for (const [menuItem, previewName] of [
+    ["合成大图", "整图实际排版预览"],
+    ["PDF 导出", "PDF 第一页实际排版预览"],
+  ]) {
+    await page.getByRole("button", { name: "下载", exact: true }).click();
+    await page.getByText(menuItem, { exact: true }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("button", { name: "生成预览" }).click();
+    const preview = dialog.getByRole("img", { name: previewName, exact: true });
+    await expect(preview).toBeVisible({ timeout: 15_000 });
+    await preview.evaluate((image: HTMLImageElement) => image.decode());
+    await dialog.getByRole("button", { name: "关闭", exact: true }).click();
+  }
+  expect(provider.imageRequests.toSorted()).toEqual([0, 1]);
+});
+
+test("retries only the failed second panel and keeps the first panel file", async ({ page, request, provider }) => {
+  provider.failSecondImage = true;
+  const id = await createNovel(page);
+  const failed = await waitForTask(request, id, "image_queue_paused");
+  const firstImageUrl = failed.script?.panels[0]?.imageUrl;
+  expect(firstImageUrl).toMatch(/^\/api\/images\//);
+  expect(provider.imageRequests.toSorted()).toEqual([0, 1]);
+
+  provider.failSecondImage = false;
+  const retry = page.getByRole("button", { name: "重试失败面板", exact: true });
+  await expect(retry).toHaveCount(1);
+  const [action] = await Promise.all([
+    page.waitForResponse((response) =>
+      new URL(response.url()).pathname === `/api/tasks/${id}/actions`
+      && response.request().method() === "POST"
+      && response.request().postDataJSON()?.action === "retry_failed_images"),
+    retry.click(),
+  ]);
+  expect(action.status()).toBe(202);
+  expect(await action.json()).toMatchObject({ retriedPanelIndices: [1] });
+
+  const completed = await waitForTask(request, id, "completed");
+  expect(completed.script?.panels[0]?.imageUrl).toBe(firstImageUrl);
+  await expectPersistedImages(page);
+  await expect(page.getByRole("img", { name: panels[0].scene, exact: true })).toHaveAttribute("src", firstImageUrl!);
+  expect(provider.imageRequests.toSorted()).toEqual([0, 1, 1]);
+});
+
+test("restarts a failed script from the result page", async ({ page, request, provider }) => {
+  provider.failScript = true;
+  const id = await createNovel(page);
+  const failed = await waitForTask(request, id, "failed");
+  expect(failed.canRetryScript).toBe(true);
+  expect(provider.imageRequests).toHaveLength(0);
+
+  provider.failScript = false;
+  const [action] = await Promise.all([
+    page.waitForResponse((response) =>
+      new URL(response.url()).pathname === `/api/tasks/${id}/actions`
+      && response.request().method() === "POST"
+      && response.request().postDataJSON()?.action === "retry_script"),
+    page.getByRole("button", { name: "重新生成分镜", exact: true }).click(),
+  ]);
+  expect(action.status()).toBe(202);
+  await waitForTask(request, id, "completed");
+  await expectPersistedImages(page);
+  expect(provider.streams).toBeGreaterThan(1);
+  expect(provider.imageRequests.toSorted()).toEqual([0, 1]);
+});

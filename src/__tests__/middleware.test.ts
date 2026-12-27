@@ -39,6 +39,7 @@ describe("middleware access policy", () => {
     expect(response.status).toBe(200);
     expect(response.headers.get("cache-control")).toBe("no-store");
     expect(response.headers.get("content-security-policy")).toContain("object-src 'none'");
+    expect(response.headers.get("content-security-policy")).toContain("img-src 'self' data: blob:");
   });
 
   it("rejects cross-site mutations even when unauthenticated local mode is active", async () => {

@@ -388,6 +388,7 @@ Supports multiple configuration profiles — switch between providers on the fly
 | `IMAGE_API_KEY` | Image generation API key | — |
 | `IMAGE_MODEL` | Image generation model | `gpt-4o` |
 | `IMAGE_SIZE` | Generated image dimensions | `1024x1024` |
+| `COMICPEDIA_IMAGE_TIMEOUT_MS` | Image request timeout in milliseconds | `300000` |
 | `MAX_IMAGE_WORKERS` | Max concurrent image generation | `3` |
 
 ---

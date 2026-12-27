@@ -530,6 +530,8 @@ export interface GenerateTask {
   origin?: TaskOrigin;
   status: GenerateTaskStatus;
   stateAuthority?: TaskStateAuthority;
+  /** True when the server can safely replay the failed script without duplicating image work. */
+  canRetryScript?: boolean;
   progress: number; // 0-100
   script?: ComicScript;
   character?: Character; // Store character info if used

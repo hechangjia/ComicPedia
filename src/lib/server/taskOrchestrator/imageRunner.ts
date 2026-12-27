@@ -1,6 +1,6 @@
 import { modelEndpoint } from "@/lib/providers/endpoints";
 import { getStyleModifier, getStyleNegativePrompt } from "@/lib/config/styles";
-import { getAllTasks, getConfig, getTaskById, registerImage, upsertTask, upsertTaskJob } from "@/lib/server/db";
+import { getAllTasks, getConfig, getTaskById, hasTaskScriptRun, mutateTaskQueueState, registerImage, upsertTask, upsertTaskJob } from "@/lib/server/db";
 import { forwardImageGenerationRequest } from "@/lib/server/imageGenerationService";
 import { readImageByKey, saveImageFileAsync } from "@/lib/server/imageStorage";
 import { ComfyUIClientError, submitComfyWorkflow, waitForComfyWorkflowResult } from "@/lib/server/comfyuiClient";
@@ -19,7 +19,8 @@ import type {
 } from "@/lib/types";
 import { runPanelLightCheck, mergePanelLightCheck } from "./lightCheck";
 import { countRecoverableComfyJobs, hasReplayableComfyPrompt } from "./queueMeta";
-import { createTaskJob, listTaskJobsByTaskId, summarizeTaskJobs } from "./store";
+import { buildTaskJob, listTaskJobsByTaskId, summarizeTaskJobs } from "./store";
+import { imageQueueProgress, latestPanelImageJobs } from "./imageQueueState";
 
 const FILE_REF_PREFIX = "file://";
 const DEFAULT_NEGATIVE_PROMPT_BASE = "watermark, signature, logo, speech bubble, dialogue bubble, narration box, low quality, blurry, deformed";
@@ -65,6 +66,54 @@ export interface EnqueuePanelImageJobsResult {
   jobs: TaskJobRecord[];
   enqueuedPanelIndices: number[];
   queueSummary: GenerateTask["queueSummary"];
+}
+
+export interface RetryFailedImagesResult {
+  task: GenerateTask;
+  retriedPanelIndices: number[];
+}
+
+export function retryFailedImageJobs(
+  taskId: string,
+  input?: Pick<EnqueuePanelImageJobsInput, "imageConfig" | "imageConfigId">,
+): RetryFailedImagesResult | null {
+  return mutateTaskQueueState(taskId, (task, jobs) => {
+    const latest = latestPanelImageJobs(jobs);
+    const failed = latest.filter((job) => job.status === "failed" || job.status === "attach_failed");
+    if (!failed.length) return null;
+    const payload = input?.imageConfig || input?.imageConfigId ? buildDurableImageJobPayload({ panelIndices: [], ...input }) : undefined;
+    const retriedPanelIndices: number[] = [];
+    for (const job of failed) {
+      const previousConfigId = (job.payload as StoredImageJobPayload).image?.configId;
+      const nextPayload = structuredClone({ ...job.payload, ...(payload ?? {}) }) as StoredImageJobPayload;
+      if (payload?.image) {
+        nextPayload.image = {
+          ...(structuredClone((job.payload as StoredImageJobPayload).image) ?? {}),
+          ...structuredClone(payload.image),
+        };
+      }
+      // Keep a submitted ComfyUI prompt when the retry uses the same durable
+      // config. A new config must start a fresh generation request.
+      const sameDurableConfig = !payload
+        || previousConfigId === payload.image?.configId;
+      if (nextPayload.image && payload && !sameDurableConfig) delete nextPayload.image.comfyui;
+      Object.assign(job, updateJob(job, {
+        status: "queued", lastError: undefined,
+        provider: getProviderName(input?.imageConfig) ?? job.provider,
+        model: input?.imageConfig?.model ?? job.model,
+        outputFileKey: job.status === "attach_failed" ? job.outputFileKey : undefined,
+        payload: nextPayload,
+      }));
+      retriedPanelIndices.push(job.panelIndex!);
+    }
+    const imageJobs = latestPanelImageJobs(jobs);
+    task.queueSummary = summarizeTaskJobs(imageJobs);
+    task.comfyuiRemotePendingCount = countRecoverableComfyJobs(imageJobs);
+    task.status = buildQueueStatus(task, imageJobs);
+    task.progress = imageQueueProgress(task, task.status);
+    task.updatedAt = new Date();
+    return { task, retriedPanelIndices };
+  });
 }
 
 function fileRefForKey(key: string): string {
@@ -245,22 +294,6 @@ function getProviderName(imageConfig?: PartialImageGenConfig): string | undefine
   return imageConfig?.endpointType;
 }
 
-function getLatestJobsByPanel(jobs: TaskJobRecord[]): Map<number, TaskJobRecord> {
-  const latestJobsByPanel = new Map<number, TaskJobRecord>();
-
-  for (const job of jobs) {
-    if (typeof job.panelIndex !== "number") {
-      continue;
-    }
-    const current = latestJobsByPanel.get(job.panelIndex);
-    if (!current || current.updatedAt.localeCompare(job.updatedAt) <= 0) {
-      latestJobsByPanel.set(job.panelIndex, job);
-    }
-  }
-
-  return latestJobsByPanel;
-}
-
 function pushImageVersion(panel: ComicPanel, imageUrl: string): void {
   if (!panel.imageVersions) {
     panel.imageVersions = [];
@@ -303,21 +336,8 @@ function buildQueueStatus(task: GenerateTask, jobs: TaskJobRecord[]): GenerateTa
   return "script_ready";
 }
 
-function buildTaskProgress(task: GenerateTask): number {
-  if (!task.script?.panels.length) {
-    return task.progress;
-  }
-
-  const totalPanels = task.script.panels.length;
-  const completedPanels = task.script.panels.filter((panel) => panel.status === "completed").length;
-  if (completedPanels === totalPanels) {
-    return 100;
-  }
-  return 30 + Math.floor((completedPanels / totalPanels) * 70);
-}
-
 async function persistQueueState(taskId: string): Promise<GenerateTask> {
-  const jobs = await listTaskJobsByTaskId(taskId);
+  const jobs = latestPanelImageJobs(await listTaskJobsByTaskId(taskId));
   // Read the task after the await: another panel may have attached meanwhile.
   const task = getTaskById(taskId);
   if (!task) {
@@ -325,12 +345,13 @@ async function persistQueueState(taskId: string): Promise<GenerateTask> {
   }
 
   const queueSummary = summarizeTaskJobs(jobs);
+  const status = buildQueueStatus(task, jobs);
   const nextTask: GenerateTask = {
     ...task,
     queueSummary,
     comfyuiRemotePendingCount: countRecoverableComfyJobs(jobs),
-    status: buildQueueStatus(task, jobs),
-    progress: buildTaskProgress(task),
+    status,
+    progress: imageQueueProgress(task, status),
     updatedAt: new Date(),
   };
   upsertTask(nextTask);
@@ -758,7 +779,7 @@ async function attachPersistedImage(taskId: string, job: TaskJobRecord): Promise
 }
 
 async function markRemainingJobsCalibrating(taskId: string, remainingJobIds: Set<string>): Promise<void> {
-  const jobs = await listTaskJobsByTaskId(taskId);
+  const jobs = latestPanelImageJobs(await listTaskJobsByTaskId(taskId));
   if (!getTaskById(taskId)) return;
   for (const job of jobs) {
     if (!remainingJobIds.has(job.id)) {
@@ -777,76 +798,63 @@ async function markRemainingJobsCalibrating(taskId: string, remainingJobIds: Set
 export async function enqueuePanelImageJobs(
   taskId: string,
   input: EnqueuePanelImageJobsInput,
+  scriptRunId?: string,
 ): Promise<EnqueuePanelImageJobsResult> {
-  const task = getTaskById(taskId);
-  if (!task || !task.script) {
-    throw new Error(`Task not found: ${taskId}`);
-  }
-
-  const uniquePanelIndices = [...new Set(input.panelIndices)]
-    .filter((panelIndex) => Number.isInteger(panelIndex) && panelIndex >= 0 && panelIndex < task.script!.panels.length)
-    .sort((left, right) => left - right);
-  const existingJobs = await listTaskJobsByTaskId(taskId);
-  const latestJobsByPanel = getLatestJobsByPanel(existingJobs);
-  // Validate the entire batch before changing any job (including force-all requests).
-  for (const panelIndex of uniquePanelIndices) {
-    const existing = latestJobsByPanel.get(panelIndex);
-    if (existing && ["generating", "persisting", "light_check"].includes(existing.status)) {
-      throw new Error(`分镜 ${panelIndex + 1} 正在执行，请等待当前任务完成后再重绘`);
+  const result = mutateTaskQueueState(taskId, (task, jobs) => {
+    if (!task.script) throw new Error(`Task not found: ${taskId}`);
+    if (scriptRunId && (!hasTaskScriptRun(taskId, scriptRunId) || task.status !== "script_ready")) {
+      throw new Error("分镜生成记录已失效");
     }
-  }
-  const durableImagePayload = input.imageConfig || input.imageConfigId
-    ? buildDurableImageJobPayload(input)
-    : undefined;
-
-  for (const panelIndex of uniquePanelIndices) {
-    const existingJob = latestJobsByPanel.get(panelIndex);
-    if (existingJob) {
-      const nextPayload = structuredClone({
-        ...existingJob.payload,
-        ...(durableImagePayload ?? {}),
-      }) as StoredImageJobPayload;
-      if (nextPayload.image) {
-        delete nextPayload.image.comfyui;
+    const uniquePanelIndices = [...new Set(input.panelIndices)]
+      .filter((panelIndex) => Number.isInteger(panelIndex) && panelIndex >= 0 && panelIndex < task.script!.panels.length)
+      .sort((left, right) => left - right);
+    const latestJobsByPanel = new Map(latestPanelImageJobs(jobs).map((job) => [job.panelIndex, job]));
+    for (const panelIndex of uniquePanelIndices) {
+      const existing = latestJobsByPanel.get(panelIndex);
+      if (existing && ["generating", "persisting", "light_check"].includes(existing.status)) {
+        throw new Error(`分镜 ${panelIndex + 1} 正在执行，请等待当前任务完成后再重绘`);
       }
-      const nextJob = updateJob(existingJob, {
-        kind: "panel_image",
-        status: "queued",
-        provider: getProviderName(input.imageConfig) ?? existingJob.provider,
-        model: input.imageConfig?.model ?? existingJob.model,
-        promptSnapshot: getPanel(task, panelIndex).imagePrompt,
-        lastError: undefined,
-        outputFileKey: existingJob.status === "attach_failed" ? existingJob.outputFileKey : undefined,
-        payload: nextPayload,
-      });
-      upsertTaskJob(nextJob);
-      continue;
     }
-
-    if (!durableImagePayload) {
-      throw new Error("缺少可重放的图片配置，请重新选择有效的图片模型配置后再试");
+    const durableImagePayload = input.imageConfig || input.imageConfigId
+      ? buildDurableImageJobPayload(input)
+      : undefined;
+    const enqueuedPanelIndices: number[] = [];
+    for (const panelIndex of uniquePanelIndices) {
+      const existingJob = latestJobsByPanel.get(panelIndex);
+      if (scriptRunId && existingJob) continue;
+      if (existingJob) {
+        const nextPayload = structuredClone({ ...existingJob.payload, ...(durableImagePayload ?? {}) }) as StoredImageJobPayload;
+        if (nextPayload.image) delete nextPayload.image.comfyui;
+        Object.assign(existingJob, updateJob(existingJob, {
+          kind: "panel_image", status: "queued",
+          provider: getProviderName(input.imageConfig) ?? existingJob.provider,
+          model: input.imageConfig?.model ?? existingJob.model,
+          promptSnapshot: getPanel(task, panelIndex).imagePrompt,
+          lastError: undefined,
+          outputFileKey: existingJob.status === "attach_failed" ? existingJob.outputFileKey : undefined,
+          payload: nextPayload,
+        }));
+        enqueuedPanelIndices.push(panelIndex);
+        continue;
+      }
+      if (!durableImagePayload) throw new Error("缺少可重放的图片配置，请重新选择有效的图片模型配置后再试");
+      jobs.push(buildTaskJob({
+        taskId, kind: "panel_image", status: "queued", panelIndex,
+        provider: getProviderName(input.imageConfig), model: input.imageConfig?.model,
+        promptSnapshot: getPanel(task, panelIndex).imagePrompt, payload: durableImagePayload,
+      }));
+      enqueuedPanelIndices.push(panelIndex);
     }
-
-    await createTaskJob({
-      taskId,
-      kind: "panel_image",
-      status: "queued",
-      panelIndex,
-      provider: getProviderName(input.imageConfig),
-      model: input.imageConfig?.model,
-      promptSnapshot: getPanel(task, panelIndex).imagePrompt,
-      payload: durableImagePayload,
-    });
-  }
-
-  const nextTask = await persistQueueState(taskId);
-  const jobs = await listTaskJobsByTaskId(taskId);
-  return {
-    task: nextTask,
-    jobs,
-    enqueuedPanelIndices: uniquePanelIndices,
-    queueSummary: nextTask.queueSummary,
-  };
+    const imageJobs = latestPanelImageJobs(jobs);
+    task.queueSummary = summarizeTaskJobs(imageJobs);
+    task.comfyuiRemotePendingCount = countRecoverableComfyJobs(imageJobs);
+    task.status = buildQueueStatus(task, imageJobs);
+    task.progress = imageQueueProgress(task, task.status);
+    task.updatedAt = new Date();
+    return { task, jobs, enqueuedPanelIndices, queueSummary: task.queueSummary };
+  });
+  if (!result) throw new Error(`Task not found: ${taskId}`);
+  return result;
 }
 
 export async function approveTaskCalibration(taskId: string): Promise<GenerateTask> {
@@ -864,7 +872,7 @@ export async function approveTaskCalibration(taskId: string): Promise<GenerateTa
   };
   upsertTask(nextTask);
 
-  const jobs = await listTaskJobsByTaskId(taskId);
+  const jobs = latestPanelImageJobs(await listTaskJobsByTaskId(taskId));
   for (const job of jobs) {
     if (job.status === "calibrating") {
       upsertTaskJob(updateJob(job, { status: "queued", lastError: undefined }));
@@ -1049,7 +1057,7 @@ export async function runTaskImageQueue(taskId: string, fallbackInput?: RunTaskI
   let remotePending = false;
   try {
     while (true) {
-      const jobs = await listTaskJobsByTaskId(taskId);
+      const jobs = latestPanelImageJobs(await listTaskJobsByTaskId(taskId));
       const task = getTaskById(taskId);
       if (!task?.script) break;
       const calibrationPending = isCalibrationRequired(task) && !isCalibrationApproved(task);
@@ -1069,7 +1077,7 @@ export async function runTaskImageQueue(taskId: string, fallbackInput?: RunTaskI
       await Promise.race(active.values());
       if (firstError || remotePending) break;
       if (calibrationPending) {
-        const latestJobs = await listTaskJobsByTaskId(taskId);
+        const latestJobs = latestPanelImageJobs(await listTaskJobsByTaskId(taskId));
         const completedProbe = latestJobs.some(job => attempted.has(job.id) && job.status === "completed");
         if (completedProbe) {
           const remaining = latestJobs.filter(job => !attempted.has(job.id) && isProcessablePanelImageJob(job));
@@ -1094,7 +1102,7 @@ export async function listReplayableImageTasks(): Promise<Array<{
   const replayableTasks: Array<{ taskId: string }> = [];
 
   for (const task of getAllTasks()) {
-    const jobs = await listTaskJobsByTaskId(task.id);
+    const jobs = latestPanelImageJobs(await listTaskJobsByTaskId(task.id));
     const replayableJob = jobs.find((job) =>
       isProcessablePanelImageJob(job),
     );

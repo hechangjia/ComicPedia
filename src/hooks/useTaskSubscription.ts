@@ -17,6 +17,11 @@ export function isServerPollingStatus(status: GenerateTask["status"]): boolean {
   return getTaskStateAuthority(status) === "server_durable";
 }
 
+export function shouldAcceptPolledTask(current: GenerateTask | null | undefined, next: GenerateTask): boolean {
+  if (!current) return true;
+  return new Date(next.updatedAt).getTime() >= new Date(current.updatedAt).getTime();
+}
+
 export function shouldContinuePollingAfterRead(task: GenerateTask | null | undefined): boolean {
   if (!task) {
     return true;
@@ -51,9 +56,6 @@ export function useTaskSubscription(taskId: string) {
     queueMicrotask(() => {
       if (cancelled) return;
       setTask(storeTask);
-      if (storeTask.status === "failed") {
-        setError(storeTask.error || "Unknown error");
-      }
     });
 
     return () => {
@@ -136,13 +138,21 @@ export function useTaskSubscription(taskId: string) {
         // Skip server polling during active generation — real-time updates
         // come via notifyListeners → Zustand store. Polling the server would
         // return stale pre-generation data and cause UI flickering.
-        const currentStatus = taskRef.current?.status;
+        const currentSnapshot = useTaskStore.getState().tasks[taskId] ?? taskRef.current;
+        const currentStatus = currentSnapshot?.status;
         if (currentStatus && getTaskStateAuthority(currentStatus) === "client_local") {
           schedulePoll();
           return;
         }
 
-        const t = await getTask(taskId);
+        let t: GenerateTask | undefined;
+        try {
+          t = await getTask(taskId);
+        } catch {
+          // A transient API or IndexedDB failure must not kill the subscription.
+          schedulePoll();
+          return;
+        }
         // A state transition or unmount invalidates this polling run.
         if (stopped) return;
         if (!t) {
@@ -150,12 +160,16 @@ export function useTaskSubscription(taskId: string) {
           return;
         }
 
-        // Refresh store (if changed, selector auto-triggers re-render)
-        useTaskStore.getState().updateTask(t);
+        // Never let a stale IndexedDB read roll back a newer action/event snapshot.
+        const latestSnapshot = useTaskStore.getState().tasks[taskId] ?? taskRef.current;
+        if (shouldAcceptPolledTask(latestSnapshot, t)) {
+          useTaskStore.getState().updateTask(t);
+          // The local ref may lag the selector microtask. Keep scheduling decisions current.
+          taskRef.current = t;
+          if (!shouldContinuePollingAfterRead(t)) return;
+        }
 
-        // Unrecoverable failure: stop polling
-        if (!shouldContinuePollingAfterRead(t)) return;
-
+        // A rejected stale snapshot must not stop polling based on its terminal status.
         schedulePoll();
       }, getPollingInterval(current));
     }

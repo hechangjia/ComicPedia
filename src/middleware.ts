@@ -103,7 +103,7 @@ export async function middleware(request: NextRequest) {
   // CSP：保留 Next.js/Tailwind 所需的 inline/eval 能力，同时禁止对象、嵌入和跨站表单提交。
   response.headers.set(
     "Content-Security-Policy",
-    "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: http: https:; connect-src 'self' http: https:; font-src 'self';",
+    "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: http: https:; connect-src 'self' http: https:; font-src 'self';",
   );
   const isImageApi = request.nextUrl.pathname.startsWith("/api/images/");
   if (request.nextUrl.pathname.startsWith("/api/") && (!isImageApi || credentials)) {
