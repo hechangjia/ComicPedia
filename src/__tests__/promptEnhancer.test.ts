@@ -96,3 +96,15 @@ describe("buildEnhancedPromptWithLog", () => {
     expect(layerNames).not.toContain("光影补充");
   });
 });
+
+it('does not add a conflicting establishing shot after a water-level shot', () => {
+  const result = buildEnhancedPrompt('river crossing, medium water-level shot, atmospheric mist', 0, undefined, 'inkwash', 8);
+  expect(result.toLowerCase()).toContain('medium water-level shot');
+  expect(result.toLowerCase()).not.toContain('establishing wide shot');
+});
+
+it('removes rewritten primary-style guidance before image generation', () => {
+  const result = buildEnhancedPrompt('hero, traditional ink wash painting, masterful sumi-e brushwork, five-tone ink gradients from deep black to pale gray, mountain pass', 3, undefined, 'inkwash', 8);
+  expect(result.toLowerCase()).not.toContain('sumi-e');
+  expect(result.toLowerCase()).toContain('mountain pass');
+});

@@ -1,5 +1,7 @@
 import { GenerateRequest, GenerateTask, ComicStyle, PartialImageGenConfig, PartialLLMConfig, CharacterRelation } from "@/lib/types";
-import { getStyleModifier } from "@/lib/config/styles";
+import { stripStyleModifiers } from "@/lib/config/stylePairing";
+import { stripEmbeddedStyleGuidance } from "@/lib/config/styleStrategy";
+import { normalizeStyleSelection, validateStyleSelection } from "@/lib/config/styleSelection";
 import { saveTask, getTask } from "./db";
 import { notifyListeners } from "./eventBus";
 import { abortControllers } from "./abortManager";
@@ -183,12 +185,20 @@ export async function regenerateScript(
     throw new Error(`Cannot regenerate script in status: ${task.status}`);
   }
 
-  const { topic, style, referenceImage, referenceImages, controlMode, referenceEntries } = task.script;
+  const { topic, referenceImage, referenceImages, controlMode, referenceEntries } = task.script;
+  const selection = normalizeStyleSelection({
+    style: task.script.style,
+    companionStyle: task.script.companionStyle,
+    stylePairingMode: task.script.stylePairingMode,
+  });
+  if (!selection.style) throw new Error("Task script has no valid primary style");
   const panelCount = task.script.panels.length;
 
   const request: GenerateRequest = {
     topic,
-    style,
+    style: selection.style,
+    companionStyle: selection.companionStyle,
+    stylePairingMode: selection.stylePairingMode,
     panelCount,
     contentType: task.contentType ?? task.generationConfig?.contentType ?? "science",
     quality: task.generationConfig?.quality as GenerateRequest["quality"],
@@ -224,6 +234,8 @@ export async function changeStyleAndRegenerate(
   newStyle: ComicStyle,
   imageConfig?: PartialImageGenConfig,
   imageConfigId?: string,
+  companionStyle?: ComicStyle,
+  stylePairingMode?: "single" | "supporting" | "contrast",
 ): Promise<void> {
   const task = await getTask(taskId);
   if (!task?.script) throw new Error("Task or script not found");
@@ -231,22 +243,18 @@ export async function changeStyleAndRegenerate(
     throw new Error(`Cannot change style in status: ${task.status}`);
   }
 
-  const oldStyle = task.script.style;
-  if (oldStyle === newStyle) {
-    await generateAllImages(taskId, imageConfig, true, undefined, imageConfigId);
-    return;
-  }
-
-  const oldModifier = getStyleModifier(oldStyle);
-  const newModifier = getStyleModifier(newStyle);
+  const resolvedMode = stylePairingMode ?? (companionStyle ? "supporting" : "single");
+  const styleError = validateStyleSelection({ style: newStyle, companionStyle, stylePairingMode: resolvedMode });
+  if (styleError) throw new Error(styleError);
 
   task.script.style = newStyle;
+  task.script.companionStyle = resolvedMode === "single" ? undefined : companionStyle;
+  task.script.stylePairingMode = resolvedMode;
+  task.presetSnapshot = task.presetSnapshot
+    ? { ...task.presetSnapshot, style: newStyle, companionStyle: task.script.companionStyle, stylePairingMode: resolvedMode }
+    : task.presetSnapshot;
   for (const panel of task.script.panels) {
-    if (oldModifier && panel.imagePrompt.includes(oldModifier)) {
-      panel.imagePrompt = panel.imagePrompt.replace(oldModifier, newModifier);
-    } else if (!panel.imagePrompt.includes(newModifier)) {
-      panel.imagePrompt = panel.imagePrompt.replace(/,?\s*$/, `, ${newModifier}`);
-    }
+    panel.imagePrompt = stripStyleModifiers(stripEmbeddedStyleGuidance(panel.imagePrompt));
     panel.status = "pending";
   }
 

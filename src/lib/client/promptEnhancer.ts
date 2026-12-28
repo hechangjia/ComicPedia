@@ -4,7 +4,8 @@
  */
 
 import { ComicStyle, PartialImageGenConfig } from "@/lib/types";
-import { STYLE_META } from "@/lib/config/styles";
+import { detectStyleConflicts, stripEmbeddedStyleGuidance } from "@/lib/config/styleStrategy";
+import { stripStyleModifiers } from "@/lib/config/stylePairing";
 
 /** 增强日志：记录每一层做了什么修改 */
 export interface EnhancementLog {
@@ -46,13 +47,13 @@ const STYLE_DEFAULT_LIGHTING: Record<string, string> = {
   flat: "clean even studio lighting",
   infographic: "clean bright studio lighting",
   banana: "warm soft crayon-style lighting",
+  lianhuanhua: "restrained diffuse ink illustration lighting",
+  gongbi: "soft even mineral pigment lighting",
+  woodcut: "stark black and white carved lighting",
+  paperCut: "flat even paper cut lighting",
+  noir: "low key chiaroscuro cinematic lighting",
+  storybook: "warm gentle painterly lighting",
 };
-
-/** 从风格 negativePrompt 中提取需要移除的矛盾词 */
-function getConflictingTerms(style: ComicStyle): string[] {
-  const neg = STYLE_META[style]?.negativePrompt ?? "";
-  return neg.split(",").map(s => s.trim().toLowerCase()).filter(s => s.length > 3);
-}
 
 /**
  * 根据面板在叙事弧中的位置，返回最佳默认构图。
@@ -85,8 +86,9 @@ export function buildEnhancedPrompt(
   style?: ComicStyle,
   totalPanels?: number,
   directorComposition?: string,
+  accent?: string,
 ): string {
-  const log = buildEnhancedPromptWithLog(basePrompt, panelIndex, characterDesc, style, totalPanels, directorComposition);
+  const log = buildEnhancedPromptWithLog(basePrompt, panelIndex, characterDesc, style, totalPanels, directorComposition, accent);
   return log.enhanced;
 }
 
@@ -100,10 +102,10 @@ export function buildEnhancedPromptWithLog(
   style?: ComicStyle,
   totalPanels?: number,
   directorComposition?: string,
+  accent?: string,
 ): EnhancementLog {
-  let prompt = basePrompt;
+  let prompt = stripStyleModifiers(stripEmbeddedStyleGuidance(basePrompt));
   const layers: { name: string; action: string }[] = [];
-
   // === 层 1：角色描述锚定 ===
   if (characterDesc) {
     const hasPerPanelCharTags = /\[[\w\s\-'\.]+:/.test(prompt);
@@ -115,24 +117,16 @@ export function buildEnhancedPromptWithLog(
 
   // === 层 2：风格矛盾检测 ===
   if (style) {
-    const conflicts = getConflictingTerms(style);
-    const removedTerms: string[] = [];
-    const promptLowerCheck = prompt.toLowerCase();
-    for (const term of conflicts) {
-      if (promptLowerCheck.includes(term)) {
-        const regex = new RegExp(`\\b${term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "gi");
-        prompt = prompt.replace(regex, "").replace(/,\s*,/g, ",").replace(/\s+/g, " ");
-        removedTerms.push(term);
-      }
-    }
-    if (removedTerms.length > 0) {
-      layers.push({ name: "风格净化", action: `移除矛盾词: ${removedTerms.join(", ")}` });
-    }
+    const report = detectStyleConflicts(style, prompt);
+    prompt = report.cleanedPrompt;
+    if (report.hasConflict) layers.push({ name: "风格净化", action: `移除矛盾词: ${report.conflicts.join(", ")}` });
   }
 
   // === 层 3：叙事弧构图（Director 优先，否则基于面板位置自动编排） ===
   const promptLower = prompt.toLowerCase();
-  const hasComposition = COMPOSITION_KEYWORDS.some(k => promptLower.includes(k));
+  const hasComposition = COMPOSITION_KEYWORDS.some(k => promptLower.includes(k))
+    || /\b(?:wide|medium|long|close|full|tight|extreme|establishing|tracking|detail)(?:[-\s]+[a-z-]+){0,3}[-\s]+shot\b/i.test(prompt)
+    || /\b(?:water|ground|waist|shoulder|eye)[- ]level\b|\b(?:dutch|reverse|three[- ]quarter)[- ]angle\b/i.test(prompt);
   if (!hasComposition) {
     const composition = directorComposition || getStoryArcComposition(panelIndex, totalPanels || 6);
     prompt = prompt.replace(/,?\s*$/, `, ${composition}`);
@@ -153,6 +147,11 @@ export function buildEnhancedPromptWithLog(
     .replace(/[\u3040-\u309F\u30A0-\u30FF\uAC00-\uD7AF\u4E00-\u9FFF\u3400-\u4DBF\uF900-\uFAFF]/g, "");
   if (prompt !== beforeClean) {
     layers.push({ name: "CJK 清理", action: "移除中日韩文字" });
+  }
+
+  if (accent && !prompt.toLowerCase().includes(accent.toLowerCase())) {
+    prompt += `, ${accent}`;
+    layers.push({ name: "辅助风格", action: accent });
   }
 
   // 清理多余空格和逗号

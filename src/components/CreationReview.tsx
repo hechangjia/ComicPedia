@@ -14,6 +14,7 @@ export function CreationReview({ plan }: { plan: CreationPreflight }) {
       <div><dt className="text-foreground/80">分镜模型</dt><dd className="mt-1 font-medium break-words">{plan.roles.llm ? `${plan.roles.llm.name} · ${plan.roles.llm.model}` : "尚未选择"}</dd></div>
       <div><dt className="text-foreground/80">画面模型</dt><dd className="mt-1 font-medium break-words">{plan.roles.image ? `${plan.roles.image.name} · ${plan.roles.image.model}` : "暂不出图"}</dd></div>
       <div><dt className="text-foreground/80">分镜数量</dt><dd className="mt-1">{plan.panelCount === null ? "自动规划" : Number.isFinite(plan.panelCount) ? `${plan.panelCount} 格` : "请修正数量"}</dd></div>
+      <div><dt className="text-foreground/80">画面风格</dt><dd className="mt-1 break-words">{plan.styleSummary}</dd></div>
       <div><dt className="text-foreground/80">出图后轻量检查</dt><dd className="mt-1 break-words">{!plan.lightCheckEnabled ? "关闭" : plan.roles.review ? `${plan.roles.review.name} · 能力待单独验证` : "未配置"}</dd></div>
     </dl>
     <p className="text-foreground/80 leading-relaxed">{plan.pauseAfterScript ? "先生成分镜，停下来审核内容；确认后再生成画面。" : "提交后连续生成分镜和画面，不在分镜阶段等待确认。"} 完成后可整理作品并导出。</p>

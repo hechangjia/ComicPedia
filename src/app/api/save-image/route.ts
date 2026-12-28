@@ -1,9 +1,19 @@
+import { randomUUID } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { registerImage } from "@/lib/server/db";
 import { saveImageFileAsync } from "@/lib/server/imageStorage";
 
 function sanitizeTaskId(taskId: string): string {
   return taskId.replace(/[<>:"/\\|?*\x00-\x1f]/g, "_");
+}
+
+function createVersionedImageKey(
+  safeTaskId: string,
+  type: "panel" | "reference",
+  index: number,
+): string {
+  const prefix = type === "reference" ? `${safeTaskId}_ref${index}` : `${safeTaskId}_panel${index}`;
+  return `${prefix}_rev_${randomUUID()}`;
 }
 
 /**
@@ -41,9 +51,11 @@ export async function POST(request: NextRequest) {
     }
 
     const safeTaskId = sanitizeTaskId(taskId);
-    const key = type === "reference"
-      ? `${safeTaskId}_ref${body.refIndex ?? 0}`
-      : `${safeTaskId}_panel${panelIndex}_cur`;
+    const key = createVersionedImageKey(
+      safeTaskId,
+      type === "reference" ? "reference" : "panel",
+      type === "reference" ? (body.refIndex ?? 0) : panelIndex,
+    );
 
     const stored = await saveImageFileAsync(key, base64Data);
     if (!stored) {

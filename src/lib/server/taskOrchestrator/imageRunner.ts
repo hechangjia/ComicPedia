@@ -1,5 +1,6 @@
+import { resolvePanelStyle } from "@/lib/config/stylePairing";
 import { modelEndpoint } from "@/lib/providers/endpoints";
-import { getStyleModifier, getStyleNegativePrompt } from "@/lib/config/styles";
+import { buildImageStylePrompt, buildImageNegativePrompt } from "@/lib/imageGen/stylePrompt";
 import { getAllTasks, getConfig, getTaskById, hasTaskScriptRun, mutateTaskQueueState, registerImage, upsertTask, upsertTaskJob } from "@/lib/server/db";
 import { forwardImageGenerationRequest } from "@/lib/server/imageGenerationService";
 import { readImageByKey, saveImageFileAsync } from "@/lib/server/imageStorage";
@@ -23,8 +24,6 @@ import { buildTaskJob, listTaskJobsByTaskId, summarizeTaskJobs } from "./store";
 import { imageQueueProgress, latestPanelImageJobs } from "./imageQueueState";
 
 const FILE_REF_PREFIX = "file://";
-const DEFAULT_NEGATIVE_PROMPT_BASE = "watermark, signature, logo, speech bubble, dialogue bubble, narration box, low quality, blurry, deformed";
-const TEXT_BAN_NEGATIVE = "text, caption, label, subtitle, title, letters, words, writing, font";
 const PROCESSABLE_JOB_STATUSES = new Set<TaskJobRecord["status"]>([
   "queued",
   "generating",
@@ -411,31 +410,13 @@ function updateJob(job: TaskJobRecord, patch: Partial<TaskJobRecord>): TaskJobRe
   };
 }
 
-function buildComfyNegativePrompt(style: ComicStyle): string | undefined {
-  const textBan = style === "infographic" ? "" : TEXT_BAN_NEGATIVE;
-  const styleNegative = getStyleNegativePrompt(style);
-  const parts = [DEFAULT_NEGATIVE_PROMPT_BASE, textBan, styleNegative].filter(Boolean);
-  const deduped = [...new Set(parts.join(", ").split(",").map((item) => item.trim()).filter(Boolean))];
-  return deduped.join(", ") || undefined;
-}
-
 function buildImagesPayload(
   prompt: string,
   style: ComicStyle,
   imageConfig: PartialImageGenConfig,
   seed?: number,
 ): Record<string, unknown> {
-  const textBan = style === "infographic" ? "" : TEXT_BAN_NEGATIVE;
-  const styleNegative = getStyleNegativePrompt(style);
-  const userNegative = imageConfig.extraBody?.negative_prompt;
-  const negativePrompt = [...new Set(
-    [DEFAULT_NEGATIVE_PROMPT_BASE, textBan, styleNegative, userNegative]
-      .filter(Boolean)
-      .join(", ")
-      .split(",")
-      .map((item) => item.trim())
-      .filter(Boolean),
-  )].join(", ");
+  const negativePrompt = buildImageNegativePrompt(style, imageConfig.extraBody?.negative_prompt);
 
   return {
     model: imageConfig.model,
@@ -615,17 +596,19 @@ async function generatePanelImage(
 ): Promise<{ image: string; promptSnapshot: string }> {
   const panel = getPanel(task, panelIndex);
   const directorComposition = task.narrativeOutline?.panels[panelIndex]?.suggestedComposition;
+  const pairing = resolvePanelStyle(task.script!, panelIndex);
   const enhancement = buildEnhancedPromptWithLog(
     panel.imagePrompt,
     panelIndex,
     task.script?.characterDescription,
-    panel.styleOverride ?? task.script!.style,
+    pairing.activeStyle,
     task.script!.panels.length,
     directorComposition,
+    pairing.accent,
   );
   const mergedConfig = mergeReferenceImage(imageConfig, task.script!, panel, panelIndex);
-  const style = panel.styleOverride ?? task.script!.style;
-  const prompt = enhancement.enhanced;
+  const style = pairing.activeStyle;
+  const prompt = buildImageStylePrompt(enhancement.enhanced, style);
   const seed = task.script?.seed !== undefined ? task.script.seed + panelIndex : undefined;
 
   if (!mergedConfig?.apiUrl) {
@@ -637,8 +620,8 @@ async function generatePanelImage(
     || (mergedConfig.endpointType !== "images" && baseUrl.includes("/chat/completions"));
   const targetUrl = modelEndpoint(baseUrl, useChatEndpoint ? "chat" : "images");
   const payload = useChatEndpoint
-    ? buildChatPayload(`${getStyleModifier(style)}, ${prompt}`, mergedConfig)
-    : buildImagesPayload(`${getStyleModifier(style)}, ${prompt}`, style, mergedConfig, seed);
+    ? buildChatPayload(prompt, mergedConfig)
+    : buildImagesPayload(prompt, style, mergedConfig, seed);
   const headers = mergedConfig.apiKey
     ? { Authorization: `Bearer ${mergedConfig.apiKey}` }
     : undefined;
@@ -671,17 +654,19 @@ async function generateOrResumeComfyPanelImage(
 ): Promise<{ image: string; promptSnapshot: string; job: TaskJobRecord }> {
   const panel = getPanel(task, panelIndex);
   const directorComposition = task.narrativeOutline?.panels[panelIndex]?.suggestedComposition;
+  const pairing = resolvePanelStyle(task.script!, panelIndex);
   const enhancement = buildEnhancedPromptWithLog(
     panel.imagePrompt,
     panelIndex,
     task.script?.characterDescription,
-    panel.styleOverride ?? task.script!.style,
+    pairing.activeStyle,
     task.script!.panels.length,
     directorComposition,
+    pairing.accent,
   );
   const mergedConfig = mergeReferenceImage(imageConfig, task.script!, panel, panelIndex);
-  const style = panel.styleOverride ?? task.script!.style;
-  const prompt = enhancement.enhanced;
+  const style = pairing.activeStyle;
+  const prompt = buildImageStylePrompt(enhancement.enhanced, style);
   const seed = task.script?.seed !== undefined ? task.script.seed + panelIndex : undefined;
 
   if (!mergedConfig || !mergedConfig.apiUrl || !mergedConfig.comfyuiWorkflow) {
@@ -706,8 +691,8 @@ async function generateOrResumeComfyPanelImage(
     const submitted = await submitComfyWorkflow({
       comfyuiUrl: mergedConfig.apiUrl,
       workflow,
-      prompt: `${getStyleModifier(style)}, ${prompt}`,
-      negativePrompt: buildComfyNegativePrompt(style),
+      prompt,
+      negativePrompt: buildImageNegativePrompt(style, mergedConfig.extraBody?.negative_prompt),
       referenceImage: typeof referenceImage === "string" && referenceImage.startsWith("data:image")
         ? referenceImage
         : undefined,
@@ -895,13 +880,15 @@ async function runPanelImageJob(taskId: string, liveJob: TaskJobRecord, fallback
     enhancementLog: panel.enhancementLog ? structuredClone(panel.enhancementLog) : undefined,
   };
   panel.status = "generating";
+  const pairing = resolvePanelStyle(task.script!, panelIndex);
   const enhancement = buildEnhancedPromptWithLog(
     panel.imagePrompt,
     panelIndex,
     task.script.characterDescription,
-    panel.styleOverride ?? task.script.style,
+    pairing.activeStyle,
     task.script.panels.length,
     task.narrativeOutline?.panels[panelIndex]?.suggestedComposition,
+    pairing.accent,
   );
   panel.enhancementLog = enhancement;
   task.updatedAt = new Date();
@@ -1013,12 +1000,12 @@ async function runPanelImageJob(taskId: string, liveJob: TaskJobRecord, fallback
     }
 
     const failedStatus: TaskJobRecord["status"] = liveJob.outputFileKey ? "attach_failed" : "failed";
-    if (previousPanelState.status === "completed" && previousPanelState.imageUrl) {
+    if (previousPanelState.imageUrl) {
       const latestTask = getTaskById(taskId);
       if (latestTask?.script) {
         const latestPanel = getPanel(latestTask, panelIndex);
         latestPanel.imageUrl = previousPanelState.imageUrl;
-        latestPanel.status = previousPanelState.status;
+        latestPanel.status = liveJob.outputFileKey && previousPanelState.status === "completed" ? "completed" : "failed";
         latestPanel.imageVersions = previousPanelState.imageVersions;
         latestPanel.activeVersionIndex = previousPanelState.activeVersionIndex;
         latestPanel.enhancementLog = previousPanelState.enhancementLog;

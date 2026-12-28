@@ -110,7 +110,7 @@ export function ScriptEditor({ script, onSave }: ScriptEditorProps) {
         <div className="w-[40%]">
           <div className="sticky top-4 space-y-3">
             <h3 className="text-sm font-medium text-muted-foreground">预览</h3>
-            <EditorPreview panels={panels} style={script.style} />
+            <EditorPreview panels={panels} style={script.style} companionStyle={script.companionStyle} stylePairingMode={script.stylePairingMode} />
           </div>
         </div>
       </div>

@@ -2,6 +2,7 @@ import { useState, useCallback, useRef } from "react";
 import {
   ComicPanel,
   ComicStyle,
+  StylePairingMode,
   GenerateTask,
   PartialImageGenConfig,
   PartialLLMConfig,
@@ -34,6 +35,7 @@ import { useTaskStore } from "@/stores/taskStore";
 import { getStoredRequestConfigs } from "@/hooks/useAPIConfig";
 import { buildPanelReview, buildTaskReviewStatus, type PromptPatch } from "@/lib/vlmRetry";
 import { invalidateDiagnosis, markDiagnosisFailed, markDiagnosisSucceeded } from "@/lib/vlmDiagnosisState";
+import { validateStyleSelection } from "@/lib/config/styleSelection";
 
 interface TaskActionResponse {
   success?: boolean;
@@ -675,12 +677,18 @@ export function useTaskActions(
   );
 
   // 切换风格并重新生成所有图片
-  const handleChangeStyle = useCallback(async (newStyle: ComicStyle) => {
+  const handleChangeStyle = useCallback(async (newStyle: ComicStyle, companionStyle?: ComicStyle, pairingMode?: StylePairingMode) => {
+    const selectionError = validateStyleSelection({ style: newStyle, companionStyle, stylePairingMode: pairingMode });
+    if (selectionError) { showError(`风格设置无效：${selectionError}`); return; }
     setGeneratingAll(true);
     try {
       await persistDiagnosisInvalidation();
       const imageConfig = getSelectedImageConfig();
-      await changeStyleAndRegenerate(taskId, newStyle, imageConfig, selectedImageId || undefined);
+      if (companionStyle === undefined && (pairingMode === undefined || pairingMode === "single")) {
+        await changeStyleAndRegenerate(taskId, newStyle, imageConfig, selectedImageId || undefined);
+      } else {
+        await changeStyleAndRegenerate(taskId, newStyle, imageConfig, selectedImageId || undefined, companionStyle, pairingMode);
+      }
     } catch (err) {
       console.error("Style change failed:", err);
       showError(`风格切换失败: ${err instanceof Error ? err.message : "未知错误"}`);

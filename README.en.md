@@ -24,7 +24,7 @@
 ### Highlights
 
 - **End-to-End Generation** — From topic input to finished comic, fully automated: LLM writes the storyboard + AI generates all panels
-- **5 Content Types x 12 Art Styles** — Science / Wikipedia / Poetry / Novel / Xiaohongshu, combined with ink wash, pixel, chibi, and 9 more styles
+- **5 Content Types x 18 Art Styles** — Science / Wikipedia / Poetry / Novel / Xiaohongshu, with single, supporting, and contrast style pairing
 - **Agent Quality Loop** — Script self-repair Agent + quality scoring gate + intelligent retry strategy — automatic error correction at key pipeline stages
 - **Character Consistency** — Character library manages appearance descriptions and reference images, maintaining visual identity across panels
 - **Zero-Dependency Deployment** — SQLite + IndexedDB, no external database needed, one-command Docker start
@@ -60,7 +60,8 @@
 ### Done
 
 - [x] Support 5 content types: science, Wikipedia, poetry, novel, and Xiaohongshu
-- [x] Support 12 visual styles with style-specific prompt control
+- [x] Support 18 visual styles, previews, and style-specific prompt control
+- [x] Support single, supporting, and contrast pairing with consistent preflight and server validation
 - [x] Support LLM storyboard generation with SSE streaming
 - [x] Support script editing, per-panel regeneration, and panel version switching
 - [x] Support character library, reference images, and cross-panel character consistency injection
@@ -101,7 +102,7 @@
 
 ### Image Generation
 
-- **12 Art Styles** — Flat, anime, cartoon, chibi, manga, realistic, watercolor, sketch, ink wash, pixel, infographic, and banana
+- **18 Art Styles** — Flat, anime, cartoon, chibi, manga, realistic, watercolor, sketch, ink wash, pixel, infographic, banana, lianhuanhua, gongbi, woodcut, paper cut, film noir, and storybook
 - **Any Image API** — Works with any OpenAI Images API-compatible service (DALL-E, Stable Diffusion, Flux, etc.)
 - **Concurrent Generation** — Parallel image generation with adaptive concurrency control
 - **Multi-Version Panels** — Regenerate individual panels and switch between version history
@@ -436,7 +437,7 @@ src/
 │   ├── scriptValidator.ts      # Script quality validation (pure rules)
 │   ├── qualityScore.ts         # AI quality scoring
 │   └── config/                 # Static configuration
-│       ├── styles.ts           # 12 art style definitions
+│       ├── styles.ts           # 18 art style definitions
 │       ├── quality.ts          # Quality presets
 │       └── templates.ts        # Prompt templates
 ├── prompts/                    # LLM prompt templates
@@ -499,7 +500,7 @@ src/
 
 ## Art Styles
 
-ComicPedia supports **12 distinct art styles**, each with tailored prompt modifiers and negative prompts:
+ComicPedia supports **18 distinct art styles**, each with tailored prompt modifiers and negative prompts:
 
 | Style | Preview | Best For |
 |-------|---------|----------|

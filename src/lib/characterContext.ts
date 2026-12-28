@@ -1,5 +1,6 @@
 import { Character, CharacterRelation } from "./types";
 import { getArcSummary } from "./series";
+import type { SeriesContinuityContext } from "./seriesContinuity";
 
 export interface CharacterContextBlock {
   text: string;
@@ -13,9 +14,9 @@ export interface CharacterContextBlock {
 export function buildCharacterContext(
   characters: Character[],
   relations: CharacterRelation[],
-  seriesContext?: { episodeNumber: number; seriesTitle: string; previousRecap?: string },
+  seriesContext?: SeriesContinuityContext,
 ): CharacterContextBlock {
-  if (characters.length === 0) {
+  if (characters.length === 0 && !seriesContext) {
     return { text: "", characterNames: [] };
   }
 
@@ -23,7 +24,7 @@ export function buildCharacterContext(
   const sections: string[] = [];
 
   // ── Characters section ──
-  sections.push("## CHARACTERS IN THIS STORY");
+  if (characters.length > 0) sections.push("## CHARACTERS IN THIS STORY");
   for (const char of characters) {
     const parts: string[] = [`- **${char.name}**`];
 
@@ -86,6 +87,8 @@ export function buildCharacterContext(
     sections.push("## STORY CONTINUITY");
     sections.push(`- Series: ${seriesContext.seriesTitle}`);
     sections.push(`- Episode: #${seriesContext.episodeNumber}`);
+    if (seriesContext.seriesDescription) sections.push(`- Series overview: ${seriesContext.seriesDescription}`);
+    if (seriesContext.characterDescription) sections.push(`- Recurring character guidance: ${seriesContext.characterDescription}`);
     if (seriesContext.previousRecap) {
       sections.push(`- Previous recap: ${seriesContext.previousRecap}`);
     }

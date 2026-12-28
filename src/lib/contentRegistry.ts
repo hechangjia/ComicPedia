@@ -2,6 +2,7 @@ import {
   Character,
   ComicScript,
   ComicStyle,
+  StylePairingMode,
   ContentType,
   FactPack,
   NarrativeOutline,
@@ -15,6 +16,7 @@ import { buildPoetryPrompt, parsePoetryResponse } from "@/prompts/poetryGenerato
 import { buildXhsPrompt, parseXhsResponse } from "@/prompts/xhsGenerator";
 import { buildNovelPrompt, parseNovelResponse } from "@/prompts/novelGenerator";
 import { buildWikipediaPrompt, parseWikipediaResponse } from "@/prompts/wikipediaGenerator";
+import { resolveScriptStyleGuidance } from "@/lib/config/stylePairing";
 
 // ============================================================
 // 统一参数接口
@@ -24,6 +26,8 @@ import { buildWikipediaPrompt, parseWikipediaResponse } from "@/prompts/wikipedi
 export interface ScriptGenerationParams {
   topic: string;
   style: ComicStyle;
+  companionStyle?: ComicStyle;
+  stylePairingMode?: StylePairingMode;
   panelCount?: number;
   poetryGenre?: PoetryGenre;
   poetryMeta?: PoetryMeta;
@@ -56,13 +60,13 @@ interface ContentTypeHandler {
 const contentRegistry = new Map<ContentType, ContentTypeHandler>();
 
 /** 科普漫画 */
-contentRegistry.set("science", {
+registerContentType("science", {
   buildPrompt: (p) => buildScriptPrompt(p.topic, p.style, p.panelCount, p.character, p.allowGuideCharacter, p.narrativeOutline, p.factPack),
   parseResponse: parseScriptResponse,
 });
 
 /** 诗词漫画 */
-contentRegistry.set("poetry", {
+registerContentType("poetry", {
   buildPrompt: (p) => {
     if (!p.poetryGenre) {
       // 降级到默认体裁
@@ -74,19 +78,19 @@ contentRegistry.set("poetry", {
 });
 
 /** 小红书图文 */
-contentRegistry.set("xiaohongshu", {
+registerContentType("xiaohongshu", {
   buildPrompt: (p) => buildXhsPrompt(p.topic, p.style, p.panelCount),
   parseResponse: parseXhsResponse,
 });
 
 /** 小说场景 */
-contentRegistry.set("novel", {
+registerContentType("novel", {
   buildPrompt: (p) => buildNovelPrompt(p.topic, p.style, p.panelCount, p.novelMeta),
   parseResponse: parseNovelResponse,
 });
 
 /** Wikipedia 百科 */
-contentRegistry.set("wikipedia", {
+registerContentType("wikipedia", {
   buildPrompt: (p) => {
     if (!p.wikipediaContent) {
       // 降级：无百科内容时用科普模式
@@ -113,7 +117,14 @@ export function getContentHandler(contentType?: ContentType): ContentTypeHandler
  * 注册新的内容类型处理器（用于扩展）。
  */
 export function registerContentType(type: ContentType, handler: ContentTypeHandler): void {
-  contentRegistry.set(type, handler);
+  contentRegistry.set(type, {
+    ...handler,
+    buildPrompt(params) {
+      const prompt = handler.buildPrompt(params);
+      const guidance = resolveScriptStyleGuidance({ style: params.style, companionStyle: params.companionStyle, stylePairingMode: params.stylePairingMode, totalPanels: params.panelCount });
+      return [prompt, guidance].filter(Boolean).join("\n\n");
+    },
+  });
 }
 
 /**

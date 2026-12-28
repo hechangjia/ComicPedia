@@ -1,3 +1,4 @@
+import { getStyleModifier } from "@/lib/config/styles";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 // Mock dependencies
@@ -15,13 +16,6 @@ vi.mock("@/lib/errors", () => ({
       this.retryable = opts.retryable;
     }
   },
-}));
-
-vi.mock("@/lib/config/styles", () => ({
-  getStyleModifier: vi.fn((style: string) => `${style}-modifier`),
-  getStyleNegativePrompt: vi.fn((style: string) =>
-    style === "anime" ? "realistic, photo" : ""
-  ),
 }));
 
 const mockFetch = vi.fn();
@@ -111,7 +105,7 @@ describe("imageGen", () => {
         result.replace("data:text/plain;base64,", ""),
         "base64"
       ).toString("utf-8");
-      expect(decoded).toContain("anime-modifier");
+      expect(decoded).toContain(getStyleModifier("anime"));
       expect(decoded).toContain("a cat");
     });
   });
@@ -477,4 +471,22 @@ describe("local image provider endpoint compatibility", () => {
     await getImageAdapter({ apiUrl: "http://localhost:8317", model: "gpt-image-2", endpointType: "images" }).generate("test", "flat");
     expect(JSON.parse(mockFetch.mock.calls.at(-1)![1].body).targetUrl).toBe("http://localhost:8317/v1/images/generations");
   });
+});
+
+describe("style modifier deduplication", () => {
+  it("keeps one modifier when the enhancer already contains it", async () => {
+    const adapter = getImageAdapter();
+    const modifier = getStyleModifier("anime");
+    const result = await adapter.generate(`${modifier}, a cat`, "anime");
+    const decoded = Buffer.from(result.replace("data:text/plain;base64,", ""), "base64").toString("utf-8");
+    expect(decoded.split(modifier).length - 1).toBe(1);
+  });
+});
+
+it('deduplicates rewritten style guidance before applying the primary modifier', async () => {
+  const adapter = getImageAdapter();
+  const result = await adapter.generate('hero, traditional ink wash painting, masterful sumi-e brushwork, five-tone ink gradients from deep black to pale gray, mountain pass', 'inkwash');
+  const decoded = Buffer.from(result.replace('data:text/plain;base64,', ''), 'base64').toString('utf-8').toLowerCase();
+  expect(decoded.match(/sumi-e/g)?.length).toBe(1);
+  expect(decoded.match(/best quality/g)?.length).toBe(1);
 });

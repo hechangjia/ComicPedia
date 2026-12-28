@@ -1,3 +1,4 @@
+import { getStyleModifier } from "@/lib/config/styles";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { GenerateTask, TaskJobRecord, TaskQueueSummary, UserAPIConfigV2 } from "@/lib/types";
 
@@ -762,6 +763,49 @@ describe("image queue runner", () => {
     ]);
     expect(state.getTask("task-image-queue")?.script?.panels[0].status).toBe("completed");
     expect(state.getTask("task-image-queue")?.script?.panels[1].status).toBe("completed");
+  });
+
+  it("preserves the previous image on a pending restyled panel if the provider fails", async () => {
+    const task = makeTask();
+    task.script!.panels[0].imageUrl = "file://previous";
+    state.setTask(task);
+    state.forwardImageGenerationRequestMock.mockRejectedValue(new Error("provider failed"));
+    const { enqueuePanelImageJobs, runTaskImageQueue } = await import("@/lib/server/taskOrchestrator/imageRunner");
+    await enqueuePanelImageJobs(task.id, { panelIndices: [0], imageConfigId: "img-remote-1" });
+    await runTaskImageQueue(task.id);
+    expect(state.getTask(task.id)?.script?.panels[0]).toMatchObject({ imageUrl: "file://previous", status: "failed" });
+    expect(state.getJobs(task.id)[0].status).toBe("failed");
+  });
+
+  it("sends the panel override and contrast styles to Images and ComfyUI and preserves previous art", async () => {
+    const task = makeTask();
+    const script = task.script!;
+    script.companionStyle = "infographic";
+    script.stylePairingMode = "contrast";
+    script.panels[0].styleOverride = "noir";
+    const oldImage = "file://previous-art";
+    script.panels[1].imageUrl = oldImage;
+    script.panels[1].status = "completed";
+    for (const panel of script.panels) panel.imagePrompt = `a tree, ${getStyleModifier("anime")}`;
+    state.setTask(task);
+    state.forwardImageGenerationRequestMock.mockResolvedValue({ data: [{ b64_json: "REMOTE" }] });
+    state.submitComfyWorkflowMock.mockResolvedValue({ promptId: "local", seed: 7 });
+    state.waitForComfyWorkflowResultMock.mockResolvedValue({ image: "data:image/png;base64,LOCAL" });
+    const { enqueuePanelImageJobs, runTaskImageQueue } = await import("@/lib/server/taskOrchestrator/imageRunner");
+
+    await enqueuePanelImageJobs(task.id, { panelIndices: [0], imageConfigId: "img-remote-1" });
+    await enqueuePanelImageJobs(task.id, { panelIndices: [1], imageConfig: comfyImageConfig });
+    await runTaskImageQueue(task.id);
+
+    const remote = state.forwardImageGenerationRequestMock.mock.calls[0][0].payload;
+    const local = state.submitComfyWorkflowMock.mock.calls[0][0];
+    expect(remote.prompt.split(getStyleModifier("noir"))).toHaveLength(2);
+    expect(local.prompt.split(getStyleModifier("infographic"))).toHaveLength(2);
+    expect(remote.prompt).not.toContain(getStyleModifier("anime"));
+    expect(local.prompt).not.toContain(getStyleModifier("anime"));
+    expect(remote.negative_prompt.split(", ")).toContain("text");
+    expect(local.negativePrompt.split(", ")).not.toContain("text");
+    expect(state.getTask(task.id)?.script?.panels[1].imageVersions?.map(version => version.imageUrl)).toContain(oldImage);
   });
 
   it("binds each queued panel job to its own durable config and ignores a later shared fallback", async () => {

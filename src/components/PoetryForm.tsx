@@ -2,10 +2,10 @@
 
 import { useState, useCallback, useEffect } from "react";
 import { ChevronDown, ChevronUp} from "lucide-react";
-import type { ComicStyle, PoetryGenre } from "@/lib/types";
+import type { PoetryGenre } from "@/lib/types";
 import { useContentForm } from "@/hooks/useContentForm";
-import { StyleSelector } from "./StyleSelector";
-import { PanelCountSelector } from "./PanelCountSelector";
+import { CreationStyleSettings } from "./CreationStyleSettings";
+import type { CreationFormProps } from "./creationFormProps";
 import { ReferenceImagePanel } from "./ReferenceImagePanel";
 import { ModelSelector } from "./ModelSelector";
 import { CharacterPicker } from "./CharacterPicker";
@@ -46,13 +46,13 @@ const EXAMPLE_POEMS = [
   { text: "黑夜给了我黑色的眼睛，我却用它寻找光明。", genre: "modern" as PoetryGenre, name: "一代人", author: "顾城", era: "当代（1949至今）" },
 ];
 
-export function PoetryForm({ initialContent = "", initialStyle, seriesId }: { initialContent?: string; initialStyle?: ComicStyle; seriesId?: string }){
+export function PoetryForm({ initialContent = "", initialStyle, seriesId, initialPanelCount, initialCompanionStyle, initialStylePairingMode, initialGenre }: CreationFormProps){
   // 诗词特有状态
   const [content, setContent] = useState(initialContent);
   const [title, setTitle] = useState("");
   const [author, setAuthor] = useState("");
   const [era, setEra] = useState("");
-  const [genre, setGenre] = useState<PoetryGenre>("shi");
+  const [genre, setGenre] = useState<PoetryGenre>((initialGenre as PoetryGenre) ?? "shi");
   const [showAdvanced, setShowAdvanced] = useState(false);
 
   const form = useContentForm(
@@ -60,6 +60,9 @@ export function PoetryForm({ initialContent = "", initialStyle, seriesId }: { in
       contentType: "poetry",
       seriesId,
       initialStyle,
+      initialPanelCount,
+      initialCompanionStyle,
+      initialStylePairingMode,
       defaultStyle: "inkwash",
       maxPanelCount: 30,
       emptyInputMessage: "请输入诗词内容",
@@ -185,7 +188,7 @@ const getDraftInputText = form.getDraftInputText;
           disabled={form.isLoading}
         />
 
-        <StyleSelector value={form.style} onChange={form.setStyle} disabled={form.isLoading} recommendFor={genre} />
+        <CreationStyleSettings form={form} contentType="poetry" recommendFor={genre} maxPanelCount={30} />
 
         <QualitySelector value={form.quality} onChange={form.setQuality} disabled={form.isLoading} />
 
@@ -213,15 +216,6 @@ const getDraftInputText = form.getDraftInputText;
                 value={form.effectivePreset}
                 onChange={(patch) => form.setAdvancedSettings((previous) => ({ ...previous, ...patch }))}
                 disabled={form.isLoading}
-              />
-
-              <PanelCountSelector
-                panelCount={form.panelCount}
-                customPanelCount={form.customPanelCount}
-                onPanelCountChange={form.setPanelCount}
-                onCustomPanelCountChange={form.setCustomPanelCount}
-                disabled={form.isLoading}
-max={30}
               />
 
               <CharacterPicker

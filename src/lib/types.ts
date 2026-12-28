@@ -276,6 +276,10 @@ export interface ComicScript {
   title: string;
   topic: string;
   style: ComicStyle;
+  /** Optional supporting style used alongside the primary style. */
+  companionStyle?: ComicStyle;
+  /** How primary and companion styles are combined. */
+  stylePairingMode?: StylePairingMode;
   panels: ComicPanel[];
   /** 角色统一描述（用于保持角色一致性） */
   characterDescription?: string;
@@ -296,6 +300,8 @@ export interface ComicScript {
 }
 
 /** 漫画风格 */
+export type StylePairingMode = "single" | "supporting" | "contrast";
+
 export type ComicStyle =
   | "anime"        // 日系动漫
   | "cartoon"      // 欧美卡通
@@ -308,7 +314,13 @@ export type ComicStyle =
   | "pixel"        // 像素风格
   | "flat"         // 扁平矢量插画
   | "infographic"  // 手绘信息图
-  | "banana";      // 香蕉漫画
+  | "banana"      // 香蕉漫画
+  | "lianhuanhua" // 连环画
+  | "gongbi"      // 工笔重彩
+  | "woodcut"     // 木刻版画
+  | "paperCut"    // 剪纸
+  | "noir"        // 黑色电影
+  | "storybook";  // 绘本
 
 /** 内置内容类型 */
 export type BuiltinContentType = "science" | "poetry" | "xiaohongshu" | "novel" | "wikipedia";
@@ -367,6 +379,10 @@ export interface PoetryMeta {
 export interface GenerateRequest {
   topic: string;
   style: ComicStyle;
+  /** Optional supporting style used alongside the primary style. */
+  companionStyle?: ComicStyle;
+  /** How primary and companion styles are combined. */
+  stylePairingMode?: StylePairingMode;
   panelCount?: number | null; // 可选，null/未填表示由模型自动决定
   characterId?: string; // Optional character ID for consistency
   /** Stable selected LLM config id for secret-safe server replay */
@@ -453,6 +469,8 @@ export interface TaskScriptSummary {
   title?: string;
   topic?: string;
   style?: ComicStyle;
+  companionStyle?: ComicStyle;
+  stylePairingMode?: StylePairingMode;
   panelCount: number;
   coverImageUrl?: string;
 }
@@ -495,6 +513,9 @@ export interface TaskJobRecord {
 }
 
 export interface GenerationPresetSnapshot {
+  style?: ComicStyle;
+  companionStyle?: ComicStyle;
+  stylePairingMode?: StylePairingMode;
   presetId: string;
   pauseAfterScript?: boolean;
   calibrationMode?: "required" | "disabled";

@@ -1,4 +1,5 @@
-import { ComicStyle, ContentType } from "@/lib/types";
+import { ComicStyle, ContentType, NovelGenre, PoetryGenre, StylePairingMode } from "@/lib/types";
+import { validateStyleSelection } from "./styleSelection";
 
 /** 漫画模板定义 */
 export interface ComicTemplate {
@@ -9,12 +10,43 @@ export interface ComicTemplate {
   topic: string;
   style: ComicStyle;
   panelCount?: number;
+  companionStyle?: ComicStyle;
+  stylePairingMode?: StylePairingMode;
+  genre?: NovelGenre | PoetryGenre;
   tags: string[];
   isBuiltIn: boolean;
 }
 
 /** 内置模板库 */
 export const BUILT_IN_TEMPLATES: ComicTemplate[] = [
+  {
+    id: "tpl_ancient_history",
+    name: "古历史·长安风云",
+    description: "以水墨与连环画表现古代历史事件",
+    contentType: "novel",
+    topic: "唐代长安城的历史故事：一场影响朝局的宫廷风云，交代人物、背景与关键转折",
+    style: "inkwash",
+    companionStyle: "lianhuanhua",
+    stylePairingMode: "supporting",
+    genre: "historical",
+    panelCount: 8,
+    tags: ["历史", "古代", "连环画"],
+    isBuiltIn: true,
+  },
+
+  {
+    id: "tpl_science_contrast",
+    name: "科技与自然的视觉对比",
+    description: "用扁平信息结构搭配水墨自然意象",
+    contentType: "science",
+    topic: "人工智能与人类大脑如何学习？比较两者的学习机制与限制",
+    style: "flat",
+    companionStyle: "inkwash",
+    stylePairingMode: "contrast",
+    panelCount: 8,
+    tags: ["科技", "对比搭配"],
+    isBuiltIn: true,
+  },
   // 科普类
   {
     id: "tpl_photosynthesis",
@@ -176,7 +208,8 @@ export function getCustomTemplates(): ComicTemplate[] {
   if (typeof window === "undefined") return [];
   try {
     const raw = localStorage.getItem(CUSTOM_TEMPLATES_KEY);
-    return raw ? JSON.parse(raw) : [];
+    const parsed: unknown = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed.filter(isValidTemplate) : [];
   } catch {
     return [];
   }
@@ -184,6 +217,8 @@ export function getCustomTemplates(): ComicTemplate[] {
 
 /** 保存自定义模板 */
 export function saveCustomTemplate(template: Omit<ComicTemplate, "id" | "isBuiltIn">): ComicTemplate {
+  const error = validateTemplate(template);
+  if (error) throw new Error(error);
   const newTemplate: ComicTemplate = {
     ...template,
     id: `custom_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -216,6 +251,10 @@ export function importTemplatePack(json: string): ComicTemplate[] {
   if (!data.templates || !Array.isArray(data.templates)) {
     throw new Error("无效的模板包格式");
   }
+  for (const template of data.templates) {
+    const error = validateTemplate(template);
+    if (error) throw new Error(error);
+  }
   const existing = getCustomTemplates();
   const existingIds = new Set(existing.map((t) => t.id));
   const imported: ComicTemplate[] = [];
@@ -228,10 +267,35 @@ export function importTemplatePack(json: string): ComicTemplate[] {
         : tpl.id,
       isBuiltIn: false,
     };
+    existingIds.add(newTemplate.id);
     imported.push(newTemplate);
     existing.push(newTemplate);
   }
 
   localStorage.setItem(CUSTOM_TEMPLATES_KEY, JSON.stringify(existing));
   return imported;
+}
+
+
+function validateTemplate(input: unknown): string | null {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return "模板必须是对象";
+  const template = input as Partial<ComicTemplate>;
+  if (typeof template.name !== "string" || !template.name.trim()) return "模板名称不能为空";
+  if (typeof template.topic !== "string" || !template.topic.trim()) return "模板主题不能为空";
+  if (typeof template.description !== "string") return "模板描述格式无效";
+  if (!["science", "poetry", "novel", "xiaohongshu", "wikipedia"].includes(template.contentType ?? "")) return "模板内容类型无效";
+  const styleError = validateStyleSelection(template);
+  if (!template.style || styleError) return styleError ?? "模板主风格不能为空";
+  if (!Array.isArray(template.tags) || !template.tags.every((tag) => typeof tag === "string")) return "模板标签必须是文字列表";
+  const max = template.contentType === "xiaohongshu" ? 20 : 30;
+  if (template.panelCount !== undefined && (!Number.isInteger(template.panelCount) || template.panelCount < 1 || template.panelCount > max)) return `模板格数必须是 1–${max} 的整数`;
+  const genres = template.contentType === "novel"
+    ? ["wuxia", "xianxia", "historical", "romance", "scifi", "mystery", "classic", "fantasy"]
+    : template.contentType === "poetry" ? ["shi", "ci", "qu", "modern", "novel"] : [];
+  if (template.genre !== undefined && !genres.includes(template.genre)) return "模板体裁无效";
+  return null;
+}
+
+function isValidTemplate(input: unknown): input is ComicTemplate {
+  return validateTemplate(input) === null && typeof (input as ComicTemplate).id === "string";
 }

@@ -3,7 +3,7 @@ import { modelEndpoint } from "../providers/endpoints";
 import { ComicStyle, ImageEndpointType, ImageGeneratorAdapter, PartialImageGenConfig, ZImageExtraBody } from "../types";
 import { withRetry } from "../retryQueue";
 import { AppError } from "../errors";
-import { getStyleModifier, getStyleNegativePrompt } from "../config/styles";
+import { buildImageStylePrompt, buildImageNegativePrompt } from "./stylePrompt";
 
 /** 文生图配置 */
 interface ImageGenConfig extends PartialImageGenConfig {
@@ -16,11 +16,6 @@ interface ImageGenConfig extends PartialImageGenConfig {
   comfyuiWorkflow?: string;
 }
 
-/** 默认 negative prompt：基础质量负面词 */
-const DEFAULT_NEGATIVE_PROMPT_BASE = "watermark, signature, logo, speech bubble, dialogue bubble, narration box, low quality, blurry, deformed";
-
-/** 额外的文字禁止词（infographic 等需要文字的风格不应使用） */
-const TEXT_BAN_NEGATIVE = "text, caption, label, subtitle, title, letters, words, writing, font";
 enum ErrorType {
   RETRYABLE = "retryable",      // 可重试：5xx、网络超时、速率限制
   NON_RETRYABLE = "non_retryable", // 不可重试：4xx（除429）、认证失败
@@ -79,17 +74,12 @@ export function getImageAdapter(overrides?: PartialImageGenConfig): ImageGenerat
 class ChatImageAdapter implements ImageGeneratorAdapter {
   name = "Chat Image API";
   private config: ImageGenConfig;
-  /** 当前风格的 negative prompt（由 applyStyle 设置，buildImagesBody 消费） */
-  private lastStyleNegative = "";
-  /** 当前风格（由 applyStyle 设置，buildImagesBody 消费） */
-  private lastStyle: ComicStyle = "anime";
-
   constructor(config: ImageGenConfig) {
     this.config = config;
   }
 
   async generate(prompt: string, style: ComicStyle, seed?: number, signal?: AbortSignal): Promise<string> {
-    const styledPrompt = this.applyStyle(prompt, style);
+    const styledPrompt = buildImageStylePrompt(prompt, style);
 
     const authHeaders: Record<string, string> = {};
     if (this.config.apiKey) {
@@ -105,7 +95,7 @@ class ChatImageAdapter implements ImageGeneratorAdapter {
     // 使用统一的 withRetry 进行重试
     return await withRetry(async () => {
       const body = useImageEndpoint
-        ? this.buildImagesBody(styledPrompt, seed)
+        ? this.buildImagesBody(styledPrompt, style, seed)
         : this.buildChatBody(styledPrompt);
 
       // 所有请求通过 Next.js 代理，避免浏览器 CORS 限制
@@ -191,15 +181,8 @@ class ChatImageAdapter implements ImageGeneratorAdapter {
   }
 
   /** 构建 /images/generations 请求体 */
-  private buildImagesBody(prompt: string, seed?: number): Record<string, unknown> {
-    // 合并 negative prompt：基础 + 文字禁止（infographic 除外）+ 风格级 + 用户自定义
-    const styleNeg = this.lastStyleNegative || "";
-    const userNegative = this.config.extraBody?.negative_prompt;
-    // infographic 风格需要文字标注，不禁止 text/label/caption
-    const textBan = this.lastStyle === "infographic" ? "" : TEXT_BAN_NEGATIVE;
-    const parts = [DEFAULT_NEGATIVE_PROMPT_BASE, textBan, styleNeg, userNegative].filter(Boolean);
-    // 去重：多层 negative 合并时可能有重复词（如 "blurry" 同时出现在 base 和 style 中）
-    const negativePrompt = [...new Set(parts.join(", ").split(",").map(s => s.trim()).filter(Boolean))].join(", ");
+  private buildImagesBody(prompt: string, style: ComicStyle, seed?: number): Record<string, unknown> {
+    const negativePrompt = buildImageNegativePrompt(style, this.config.extraBody?.negative_prompt);
 
     return {
       model: this.config.model,
@@ -417,41 +400,6 @@ class ChatImageAdapter implements ImageGeneratorAdapter {
     return undefined;
   }
 
-  private applyStyle(prompt: string, style: ComicStyle): string {
-    // 缓存风格级 negative prompt 供 buildImagesBody 使用
-    this.lastStyleNegative = getStyleNegativePrompt(style);
-    this.lastStyle = style;
-
-    const modifier = getStyleModifier(style);
-
-    // 移除 prompt 中与 modifier 重复/矛盾的风格词
-    // 提取 modifier 的核心风格标识词（前 5 个短语）
-    const modifierPhrases = modifier.split(",").map(s => s.trim().toLowerCase()).filter(Boolean);
-    const coreStyleTerms = modifierPhrases.slice(0, 5);
-
-    // 从 negative prompt 提取矛盾词（如 watercolor 的 negative 包含 "anime"）
-    const negTerms = (getStyleNegativePrompt(style) || "")
-      .split(",").map(s => s.trim().toLowerCase()).filter(s => s.length > 3);
-
-    let cleanedPrompt = prompt;
-    for (const term of negTerms) {
-      // 移除 prompt 中出现的矛盾风格词（如选了 watercolor 但 prompt 含 "anime style"）
-      const regex = new RegExp(`\\b${term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "gi");
-      cleanedPrompt = cleanedPrompt.replace(regex, "");
-    }
-
-    // 避免重复：如果 prompt 已包含 modifier 的核心词，不重复添加
-    const promptLower = cleanedPrompt.toLowerCase();
-    const alreadyHasStyle = coreStyleTerms.some(t => t.length > 8 && promptLower.includes(t));
-    if (alreadyHasStyle) {
-      // prompt 已经包含风格词，只补充 "best quality" 前缀
-      cleanedPrompt = cleanedPrompt.replace(/,\s*,/g, ",").replace(/\s+/g, " ").trim();
-      return `best quality, ${cleanedPrompt}`;
-    }
-
-    cleanedPrompt = cleanedPrompt.replace(/,\s*,/g, ",").replace(/\s+/g, " ").trim();
-    return `${modifier}, ${cleanedPrompt}`;
-  }
 }
 
 /** ComfyUI workflow 适配器 */
@@ -464,7 +412,7 @@ class ComfyUIAdapter implements ImageGeneratorAdapter {
   }
 
   async generate(prompt: string, style: ComicStyle, seed?: number, signal?: AbortSignal): Promise<string> {
-    const styledPrompt = `${getStyleModifier(style)}, ${prompt}`;
+    const styledPrompt = buildImageStylePrompt(prompt, style);
 
     if (!this.config.configId && !this.config.comfyuiWorkflow) {
       throw new AppError({
@@ -489,9 +437,7 @@ class ComfyUIAdapter implements ImageGeneratorAdapter {
     const [width, height] = (this.config.size || "1024x1024").split("x").map(Number);
 
     // 构建 negative prompt（基础 + 文字禁止 + 风格级）
-    const textBan = style === "infographic" ? "" : TEXT_BAN_NEGATIVE;
-    const negParts = [DEFAULT_NEGATIVE_PROMPT_BASE, textBan, getStyleNegativePrompt(style)].filter(Boolean);
-    const negativePrompt = negParts.join(", ");
+    const negativePrompt = buildImageNegativePrompt(style, this.config.extraBody?.negative_prompt);
 
     // 从 extraBody 提取参考图（用于 IP-Adapter）
     const referenceImage = this.config.extraBody?.control_image || this.config.extraBody?.image;
@@ -538,7 +484,7 @@ class PromptOnlyAdapter implements ImageGeneratorAdapter {
   name = "Prompt Only";
 
   async generate(prompt: string, style: ComicStyle): Promise<string> {
-    const enhancedPrompt = `${prompt}, ${getStyleModifier(style)}, high quality`;
+    const enhancedPrompt = `${buildImageStylePrompt(prompt, style)}, high quality`;
     return `data:text/plain;base64,${btoa(unescape(encodeURIComponent(enhancedPrompt)))}`;
   }
 }

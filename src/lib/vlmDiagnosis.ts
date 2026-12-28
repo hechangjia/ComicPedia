@@ -1,3 +1,4 @@
+import { resolvePanelStyle } from "@/lib/config/stylePairing";
 import { canRepairDiagnosisPanel } from "./diagnosisRepairPolicy";
 import type { VisionRuntime } from "./visionRuntime";
 import type {
@@ -421,7 +422,7 @@ export async function evaluateVisualDiagnosis(
     const prompt = buildDiagnosisPrompt({
       panelIndex,
       imagePrompt: panel.imagePrompt,
-      style: panel.styleOverride ?? script.style,
+      style: resolvePanelStyle(script, panelIndex).activeStyle,
       totalPanels: script.panels.length,
       panelScore,
       crossPanelIssues: crossPanelIssuesByIndex.get(panelIndex),

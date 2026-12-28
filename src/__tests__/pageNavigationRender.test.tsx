@@ -923,7 +923,7 @@ describe("page navigation render", () => {
 
     const html = renderToStaticMarkup(React.createElement(ResultPage));
 
-    expect(html).not.toContain("画面风格：");
+    expect(html).toContain("画面风格：");
     expect(html).not.toContain("参考图（可选，支持多张）");
   });
 

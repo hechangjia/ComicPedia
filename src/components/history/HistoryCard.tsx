@@ -3,7 +3,8 @@
 import { memo } from "react";
 import Link from "next/link";
 import { ComicStyle, TaskListItem } from "@/lib/types";
-import { STYLE_DESCRIPTIONS } from "@/lib/config/styles";
+import { STYLE_DESCRIPTIONS, STYLE_META } from "@/lib/config/styles";
+import { formatStyleSelection } from "@/lib/config/styleSelection";
 import { formatDate } from "@/lib/utils";
 import { getHistoryAuxStatusLabels } from "@/app/history/historyCardStatus";
 import { buildResultHref } from "@/app/history/historyNavigation";
@@ -195,7 +196,7 @@ export const HistoryCard = memo(function HistoryCard({
           <h3 className="font-medium truncate">{item.scriptSummary?.title || "无标题"}</h3>
           <p className="text-sm text-muted-foreground truncate">{item.scriptSummary?.topic || "未知主题"}</p>
           <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span>{item.scriptSummary?.style ? (styleNames[item.scriptSummary.style] || item.scriptSummary.style) : "未知风格"}</span>
+            <span>{item.scriptSummary?.style ? formatStyleSelection({ style: item.scriptSummary.style, companionStyle: item.scriptSummary.companionStyle, stylePairingMode: item.scriptSummary.stylePairingMode }) : "未知风格"}</span>
             <span>{item.scriptSummary?.panelCount ?? 0} 格</span>
           </div>
           <p className="text-xs text-muted-foreground">{formatDate(item.createdAt, { style: "datetime" })}</p>
@@ -208,7 +209,7 @@ export const HistoryCard = memo(function HistoryCard({
           </div>
           <p className="text-sm text-muted-foreground truncate">{item.scriptSummary?.topic || "未知主题"}</p>
           <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span>{item.scriptSummary?.style ? (styleNames[item.scriptSummary.style] || item.scriptSummary.style) : "未知风格"}</span>
+            <span>{item.scriptSummary?.style ? formatStyleSelection({ style: item.scriptSummary.style, companionStyle: item.scriptSummary.companionStyle, stylePairingMode: item.scriptSummary.stylePairingMode }) : "未知风格"}</span>
             <span>{item.scriptSummary?.panelCount ?? 0} 格</span>
           </div>
           <p className="text-xs text-muted-foreground">{formatDate(item.createdAt, { style: "datetime" })}</p>

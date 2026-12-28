@@ -131,3 +131,49 @@ describe("export/seedance", () => {
     expect(result.totalDuration).toBeGreaterThan(0);
   });
 });
+
+describe('compact mixed aspect PNG rows', () => {
+  it('uses natural widths at a shared row height without cropping', async () => {
+    const { computePngCompactRows } = await import('@/lib/export/image');
+    const rows = computePngCompactRows([{ width: 3, height: 2 }, { width: 2, height: 3 }], 2, 512, 20);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].layouts[0].imageHeight).toBe(rows[0].layouts[1].imageHeight);
+    expect(rows[0].layouts[0].width / rows[0].layouts[0].imageHeight).toBeCloseTo(1.5, 1);
+    expect(rows[0].layouts[1].width / rows[0].layouts[1].imageHeight).toBeCloseTo(2 / 3, 1);
+  });
+
+  it('keeps a final single panel bounded instead of stretching it to fill columns', async () => {
+    const { computePngCompactRows } = await import('@/lib/export/image');
+    const rows = computePngCompactRows([{ width: 16, height: 9 }, { width: 16, height: 9 }, { width: 2, height: 3 }], 2, 512, 20);
+    expect(rows).toHaveLength(2);
+    expect(rows[1].layouts[0].width).toBeLessThan(512);
+    expect(rows[1].height).toBeLessThanOrEqual(760);
+  });
+
+  it('caps extreme source ratios while retaining the full image area', async () => {
+    const { computePngCompactRows } = await import('@/lib/export/image');
+    const rows = computePngCompactRows([{ width: 1, height: 20 }, { width: 20, height: 1 }], 2, 512, 20);
+    expect(rows[0].height).toBeLessThanOrEqual(760);
+    expect(rows[0].layouts.every(layout => layout.width >= 160)).toBe(true);
+  });
+});
+
+it('preserves full nominal widths for equal ratio columns', async () => {
+  const { computePngCompactRows } = await import('@/lib/export/image');
+  const [row] = computePngCompactRows([{ width: 3, height: 2 }, { width: 3, height: 2 }], 2, 512, 20);
+  expect(row.layouts[0].width).toBeCloseTo(512, 5);
+  expect(row.layouts[1].width).toBeCloseTo(512, 5);
+  expect(row.layouts[1].x + row.layouts[1].width).toBeCloseTo(1044, 5);
+});
+
+it('keeps three-column extreme rows within the canvas width budget', async () => {
+  const { computePngCompactRows } = await import('@/lib/export/image');
+  const rows = computePngCompactRows([
+    { width: 1, height: 20 }, { width: 20, height: 1 }, { width: 3, height: 2 },
+  ], 3, 512, 20);
+  const budget = 3 * 512 + 2 * 20;
+  for (const row of rows) {
+    const right = row.layouts.reduce((max, layout) => Math.max(max, layout.x + layout.width), 0);
+    expect(right).toBeLessThanOrEqual(budget + 0.01);
+  }
+});

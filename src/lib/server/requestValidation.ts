@@ -1,4 +1,5 @@
 import { isStorageSegment } from "@/lib/server/storageBoundary";
+import { validateStyleSelection } from "@/lib/config/styleSelection";
 
 /** Narrow JSON request bodies to object payloads before route-specific validation. */
 export type JsonObject = Record<string, unknown>;
@@ -24,6 +25,8 @@ export function validateGenerateRequest(value: JsonObject): string | null {
   if (typeof value.topic !== "string" || !value.topic.trim()) return "request.topic 必须是非空字符串";
   if (value.topic.length > 20_000) return "request.topic 过长";
   if (typeof value.style !== "string" || !value.style.trim()) return "request.style 必须是非空字符串";
+  const styleError = validateStyleSelection(value);
+  if (styleError) return `request 风格设置无效：${styleError}`;
   if (value.panelCount !== undefined && value.panelCount !== null
     && (!hasFiniteNumber(value.panelCount, 1, 100) || !Number.isInteger(value.panelCount))) {
     return "request.panelCount 必须是 1 到 100 的整数";
@@ -60,6 +63,14 @@ export function validateTaskSnapshot(value: JsonObject): string | null {
 export function validateSeriesSnapshot(value: JsonObject): string | null {
   if (!isStorageSegment(value.id)) return "series.id 无效";
   if (value.title !== undefined && typeof value.title !== "string") return "series.title 必须是字符串";
+  if (value.seed !== undefined && (!hasFiniteNumber(value.seed, 0, 2147483647) || !Number.isInteger(value.seed))) return "series.seed 必须是有效整数";
+  if (value.contentType !== undefined && typeof value.contentType !== "string") return "series.contentType 必须是字符串";
+  if (value.style !== undefined && typeof value.style !== "string") return "series.style 必须是字符串";
+  if (value.style !== undefined || value.companionStyle !== undefined || value.stylePairingMode !== undefined) {
+    const styleError = validateStyleSelection(value);
+    if (styleError) return `series 风格设置无效：${styleError}`;
+  }
+  if (value.stylePairingMode !== undefined && !["single", "supporting", "contrast"].includes(String(value.stylePairingMode))) return "series.stylePairingMode 无效";
   if (value.episodes !== undefined && !Array.isArray(value.episodes)) return "series.episodes 必须是数组";
   if (Array.isArray(value.episodes)) {
     for (const episode of value.episodes) {

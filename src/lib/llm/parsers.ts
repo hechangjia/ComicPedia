@@ -1,4 +1,4 @@
-import { Character, ComicScript, ComicStyle, ContentType, FactPack, NarrativeOutline, NovelMeta, PartialLLMConfig, PoetryGenre, PoetryMeta, WikipediaContent } from "../types";
+import { Character, ComicScript, ComicStyle, StylePairingMode, ContentType, FactPack, NarrativeOutline, NovelMeta, PartialLLMConfig, PoetryGenre, PoetryMeta, WikipediaContent } from "../types";
 import { getContentHandler } from "../contentRegistry";
 import {
   StreamChunkCallback,
@@ -32,13 +32,15 @@ export async function generateScriptStream(
   allowGuideCharacter?: boolean,
   narrativeOutline?: NarrativeOutline,
   factPack?: FactPack,
+  companionStyle?: ComicStyle,
+  stylePairingMode?: StylePairingMode,
 ): Promise<ComicScript> {
   const config = getLLMConfig(llmOverrides);
 
   // Use contentRegistry for prompt building
   const handler = getContentHandler(contentType);
   const prompt = handler.buildPrompt({
-    topic, style, panelCount, poetryGenre, poetryMeta, character, novelMeta, wikipediaContent, allowGuideCharacter, narrativeOutline, factPack,
+    topic, style, panelCount, poetryGenre, poetryMeta, character, novelMeta, wikipediaContent, allowGuideCharacter, narrativeOutline, factPack, companionStyle, stylePairingMode,
   });
 
   let response: string;
@@ -87,13 +89,15 @@ export async function generateScript(
   allowGuideCharacter?: boolean,
   narrativeOutline?: NarrativeOutline,
   factPack?: FactPack,
+  companionStyle?: ComicStyle,
+  stylePairingMode?: StylePairingMode,
 ): Promise<ComicScript> {
   const config = getLLMConfig(llmOverrides);
 
   // Use contentRegistry for prompt building
   const handler = getContentHandler(contentType);
   const prompt = handler.buildPrompt({
-    topic, style, panelCount, poetryGenre, poetryMeta, character, novelMeta, wikipediaContent, allowGuideCharacter, narrativeOutline, factPack,
+    topic, style, panelCount, poetryGenre, poetryMeta, character, novelMeta, wikipediaContent, allowGuideCharacter, narrativeOutline, factPack, companionStyle, stylePairingMode,
   });
 
   let response: string;

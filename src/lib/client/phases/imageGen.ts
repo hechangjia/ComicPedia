@@ -1,3 +1,4 @@
+import { resolvePanelStyle } from "@/lib/config/stylePairing";
 import { GenerateTask, PartialImageGenConfig } from "@/lib/types";
 import { getImageAdapter } from "@/lib/imageGen";
 import { urlToBase64 } from "@/lib/utils";
@@ -40,7 +41,7 @@ export async function runImageGenPhase(
   // 归档旧图并标记为 generating
   for (const idx of panelIndices) {
     const panel = script.panels[idx];
-    if (panel.imageUrl && panel.imageUrl.startsWith("data:image")) {
+    if (panel.imageUrl) {
       const lastVersion = panel.imageVersions?.[panel.imageVersions.length - 1];
       if (!lastVersion || lastVersion.imageUrl !== panel.imageUrl) {
         pushImageVersion(panel, panel.imageUrl);
@@ -69,12 +70,13 @@ export async function runImageGenPhase(
     abortControllers.set(abortKey(task.id, firstIdx), panelController);
 
     try {
-      const prompt = buildEnhancedPrompt(firstPanel.imagePrompt, firstIdx, characterDesc, script.style, totalPanels, task.narrativeOutline?.panels[firstIdx]?.suggestedComposition);
+      const pairing = resolvePanelStyle(script, firstIdx);
+      const prompt = buildEnhancedPrompt(firstPanel.imagePrompt, firstIdx, characterDesc, pairing.activeStyle, totalPanels, task.narrativeOutline?.panels[firstIdx]?.suggestedComposition, pairing.accent);
       const mergedConfig = mergeReferenceImage(imageConfig, script, firstPanel, firstIdx);
       const adapter = getImageAdapter(mergedConfig);
       const panelSeed = baseSeed !== undefined ? baseSeed + firstIdx : undefined;
       const imageUrl = await withRetry(
-        () => adapter.generate(prompt, script.style, panelSeed, panelController.signal),
+        () => adapter.generate(prompt, pairing.activeStyle, panelSeed, panelController.signal),
         { maxRetries: 2, baseDelay: 1000 },
         panelController.signal,
       );
@@ -98,7 +100,6 @@ export async function runImageGenPhase(
       firstPanel.status = "failed";
       if (firstPanel.imageVersions?.length) {
         firstPanel.imageUrl = firstPanel.imageVersions[firstPanel.imageVersions.length - 1].imageUrl;
-        firstPanel.status = "completed";
       }
     } finally {
       abortControllers.delete(abortKey(task.id, firstIdx));
@@ -125,7 +126,8 @@ export async function runImageGenPhase(
 
     try {
       const directorComp = task.narrativeOutline?.panels[panelIndex]?.suggestedComposition;
-      const enhanceResult = buildEnhancedPromptWithLog(panel.imagePrompt, panelIndex, characterDesc, panel.styleOverride ?? script.style, totalPanels, directorComp);
+      const pairing = resolvePanelStyle(script, panelIndex);
+      const enhanceResult = buildEnhancedPromptWithLog(panel.imagePrompt, panelIndex, characterDesc, pairing.activeStyle, totalPanels, directorComp, pairing.accent);
       const prompt = enhanceResult.enhanced;
       panel.enhancementLog = enhanceResult;
       let mergedConfig = mergeReferenceImage(imageConfig, script, panel, panelIndex);
@@ -153,7 +155,7 @@ export async function runImageGenPhase(
             : adaptPromptForRetry(prompt, retryCount, lastRetryError);
           retryCount++;
           try {
-            return await adapter.generate(currentPrompt, panel.styleOverride ?? script.style, panelSeed, panelController.signal);
+            return await adapter.generate(currentPrompt, pairing.activeStyle, panelSeed, panelController.signal);
           } catch (err) {
             lastRetryError = err instanceof Error ? err : new Error(String(err));
             throw err;
@@ -183,7 +185,6 @@ export async function runImageGenPhase(
       if (panel.imageVersions && panel.imageVersions.length > 0) {
         const lastVersion = panel.imageVersions[panel.imageVersions.length - 1];
         panel.imageUrl = lastVersion.imageUrl;
-        panel.status = "completed";
       }
     } finally {
       abortControllers.delete(abortKey(task.id, panelIndex));

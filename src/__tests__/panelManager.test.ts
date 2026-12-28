@@ -146,4 +146,16 @@ describe("panelManager regeneratePanel", () => {
       }),
     }));
   });
+
+  it("does not report a previous-style image as completed after generation fails", async () => {
+    const task = makeTask();
+    const freshTask = makeTask();
+    getTaskMock.mockResolvedValueOnce(task).mockResolvedValueOnce(freshTask);
+    getImageAdapterMock.mockReturnValue({ generate: vi.fn().mockRejectedValue(new Error("provider failed")) });
+    const { regeneratePanel } = await import("@/lib/client/panelManager");
+    await expect(regeneratePanel("task-panel", 0, { model: "img-1" })).rejects.toThrow("provider failed");
+    const saved = saveTaskMock.mock.calls.at(-1)?.[0] as GenerateTask;
+    expect(saved.script?.panels[0].status).toBe("failed");
+    expect(saved.script?.panels[0].imageUrl).toBe("data:image/png;base64,previous");
+  });
 });

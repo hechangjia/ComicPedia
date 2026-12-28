@@ -4,6 +4,7 @@ import { useState, useCallback, useEffect, useRef, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import {
   ComicStyle,
+  StylePairingMode,
   ContentType,
   DifficultyLevel,
   GenerateRequest,
@@ -22,6 +23,7 @@ import { urlToBase64, createReferenceEntry } from "@/lib/utils";
 import { buildGenerationSnapshot, type GenerationPresetId } from "@/lib/config/generationPresets";
 
 import { buildCreationPreflight, type CreationPreflight } from "@/lib/creation/preflight";
+import { normalizeStyleSelection, swapPrimaryCompanion } from "@/lib/config/styleSelection";
 
 // ============================================================
 // 类型定义
@@ -45,6 +47,9 @@ export interface ContentFormConfig {
   seriesId?: string;
   /** Style seeded by a series or a template. */
   initialStyle?: ComicStyle;
+  initialCompanionStyle?: ComicStyle;
+  initialStylePairingMode?: StylePairingMode;
+  initialPanelCount?: number;
 }
 
 /** useContentForm 返回的共享状态和方法 */
@@ -58,6 +63,10 @@ export interface ContentFormState {
   // 共享状态
   style: ComicStyle;
   setStyle: (s: ComicStyle) => void;
+  companionStyle?: ComicStyle;
+  setCompanionStyle: (s: ComicStyle | undefined) => void;
+  stylePairingMode: StylePairingMode;
+  setStylePairingMode: (mode: StylePairingMode) => void;
   panelCount: number | null;
   setPanelCount: (n: number | null) => void;
   customPanelCount: string;
@@ -142,10 +151,16 @@ export function useContentForm(
   const configStatus = useConfigCheck();
   const configSnapshot = useConfigSnapshot();
   const submissionPending = useRef(false);
+  const DRAFT_KEY = config.seriesId
+    ? `comicpedia_draft_${config.contentType}_series_${encodeURIComponent(config.seriesId)}`
+    : `comicpedia_draft_${config.contentType}`;
 
   // 共享状态
-  const [style, setStyle] = useState<ComicStyle>(config.initialStyle ?? config.defaultStyle);
-  const [panelCount, setPanelCount] = useState<number | null>(null);
+  const [style, setStyleState] = useState<ComicStyle>(config.initialStyle ?? config.defaultStyle);
+  const styleSourceRef = useRef<"default" | "explicit" | "character">(config.initialStyle ? "explicit" : "default");
+  const [companionStyle, setCompanionStyleState] = useState<ComicStyle | undefined>(config.initialCompanionStyle);
+  const [stylePairingMode, setStylePairingModeState] = useState<StylePairingMode>(config.initialStylePairingMode ?? (config.initialCompanionStyle ? "supporting" : "single"));
+  const [panelCount, setPanelCount] = useState<number | null>(config.initialPanelCount ?? null);
   const [customPanelCount, setCustomPanelCount] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState("");
@@ -156,6 +171,30 @@ export function useContentForm(
   const [quality, setQuality] = useState<GenerationQuality>("standard");
   const [difficulty, setDifficulty] = useState<DifficultyLevel>("medium");
   const [allowGuideCharacter, setAllowGuideCharacter] = useState<boolean>(config.defaultAllowGuideCharacter ?? true);
+
+  // A mode change can also clear its companion in the same event. Flush a
+  // single snapshot after React has committed all changes from that event.
+  const flushStyleDraft = useRef(false);
+  const setStyle = useCallback((nextStyle: ComicStyle) => {
+    const next = swapPrimaryCompanion({ style, companionStyle, stylePairingMode }, nextStyle);
+    styleSourceRef.current = "explicit";
+    setStyleState(next.style);
+    setCompanionStyleState(next.companionStyle);
+    flushStyleDraft.current = true;
+  }, [companionStyle, style, stylePairingMode]);
+
+  const setCompanionStyle = useCallback((nextCompanion: ComicStyle | undefined) => {
+    styleSourceRef.current = "explicit";
+    setCompanionStyleState(nextCompanion);
+    flushStyleDraft.current = true;
+  }, []);
+
+  const setStylePairingMode = useCallback((nextMode: StylePairingMode) => {
+    styleSourceRef.current = "explicit";
+    setStylePairingModeState(nextMode);
+    if (nextMode === "single") setCompanionStyleState(undefined);
+    flushStyleDraft.current = true;
+  }, []);
 
   // 参考图状态
   const [referenceImage, setReferenceImage] = useState<string | undefined>();
@@ -169,19 +208,25 @@ export function useContentForm(
   const [selectedCharacterIds, setSelectedCharacterIds] = useState<string[]>([]);
 
   // ---- 草稿自动保存/恢复 ----
-  const DRAFT_KEY = config.seriesId
-    ? `comicpedia_draft_${config.contentType}_series_${encodeURIComponent(config.seriesId)}`
-    : `comicpedia_draft_${config.contentType}`;
-
   // 恢复草稿
   useEffect(() => {
     try {
       const raw = localStorage.getItem(DRAFT_KEY);
       if (!raw) return;
       const draft = JSON.parse(raw);
+      if (typeof draft !== "object" || draft === null) return;
       const timer = setTimeout(() => {
-        if (!config.initialStyle && draft.style) setStyle(draft.style);
-        if (draft.panelCount !== undefined) setPanelCount(draft.panelCount);
+        const normalized = normalizeStyleSelection(draft);
+        if (normalized.style) {
+          styleSourceRef.current = "explicit";
+          setStyleState(normalized.style);
+          setCompanionStyleState(normalized.companionStyle);
+          setStylePairingModeState(normalized.stylePairingMode);
+        }
+        if (config.initialPanelCount === undefined) {
+          if (draft.panelCount === null || Number.isSafeInteger(draft.panelCount)) setPanelCount(draft.panelCount);
+          if (typeof draft.customPanelCount === "string") setCustomPanelCount(draft.customPanelCount);
+        }
         if (draft.quality) setQuality(draft.quality);
         if (draft.difficulty) setDifficulty(draft.difficulty);
         if (typeof draft.allowGuideCharacter === "boolean") setAllowGuideCharacter(draft.allowGuideCharacter);
@@ -190,27 +235,39 @@ export function useContentForm(
     } catch {
       // 草稿损坏，忽略
     }
-  }, [DRAFT_KEY, config.initialStyle]);
+  }, [DRAFT_KEY, config.initialCompanionStyle, config.initialPanelCount, config.initialStyle, config.initialStylePairingMode]);
 
-  // 保存草稿（节流 1 秒）
+  // Flush the current snapshot on reload, never a draft already cleared on submit.
   const draftTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => {
-    if (draftTimer.current) clearTimeout(draftTimer.current);
-    draftTimer.current = setTimeout(() => {
+    const saveDraft = () => {
+      if (draftTimer.current === undefined) return;
+      clearTimeout(draftTimer.current);
+      draftTimer.current = undefined;
       try {
-        const inputText = getInputText();
         const draft = {
-          style, panelCount, quality, difficulty, allowGuideCharacter,
-          inputText: inputText.slice(0, 5000),
+          style, companionStyle: stylePairingMode === "single" ? undefined : companionStyle, stylePairingMode,
+          panelCount, customPanelCount, quality, difficulty, allowGuideCharacter,
+          inputText: getInputText().slice(0, 5000),
           savedAt: Date.now(),
         };
         localStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
       } catch {
         // localStorage 满或不可用，忽略
       }
-    }, 1000);
-    return () => { if (draftTimer.current) clearTimeout(draftTimer.current); };
-  }, [DRAFT_KEY, allowGuideCharacter, difficulty, getInputText, panelCount, quality, style]);
+    };
+    draftTimer.current = setTimeout(saveDraft, 500);
+    if (flushStyleDraft.current) {
+      flushStyleDraft.current = false;
+      saveDraft();
+    }
+    window.addEventListener("pagehide", saveDraft);
+    return () => {
+      window.removeEventListener("pagehide", saveDraft);
+      clearTimeout(draftTimer.current);
+      draftTimer.current = undefined;
+    };
+  }, [DRAFT_KEY, allowGuideCharacter, difficulty, getInputText, panelCount, customPanelCount, quality, style, companionStyle, stylePairingMode]);
 
   /** 获取已保存的草稿输入文本（供 Form 组件恢复主输入） */
   const getDraftInputText = useCallback((): string => {
@@ -218,7 +275,7 @@ export function useContentForm(
       const raw = localStorage.getItem(DRAFT_KEY);
       if (!raw) return "";
       const draft = JSON.parse(raw);
-      return draft.inputText || "";
+      return typeof draft?.inputText === "string" ? draft.inputText : "";
     } catch {
       return "";
     }
@@ -226,7 +283,8 @@ export function useContentForm(
 
   /** 清除草稿（提交成功后调用） */
   const clearDraft = useCallback(() => {
-    if (draftTimer.current) clearTimeout(draftTimer.current);
+    clearTimeout(draftTimer.current);
+    draftTimer.current = undefined;
     try { localStorage.removeItem(DRAFT_KEY); } catch { /* noop */ }
   }, [DRAFT_KEY]);
 
@@ -243,12 +301,15 @@ export function useContentForm(
 
       // Auto-sync character style to form — use first selected character's style
       const primaryChar = characters[0];
-      if (primaryChar.style) {
-        setStyle(primaryChar.style);
+      if (primaryChar.style && styleSourceRef.current === "default") {
+        styleSourceRef.current = "character";
+        setStyleState(primaryChar.style);
       }
     } else {
-      // Reset to default style when all characters are deselected
-      setStyle(config.initialStyle ?? config.defaultStyle);
+      if (styleSourceRef.current === "character") {
+        styleSourceRef.current = config.initialStyle ? "explicit" : "default";
+        setStyleState(config.initialStyle ?? config.defaultStyle);
+      }
     }
   }, [config.defaultStyle, config.initialStyle]);
 
@@ -369,11 +430,13 @@ export function useContentForm(
     });
   }, []);
 
+  const normalizedCompanionStyle = stylePairingMode === "single" ? undefined : companionStyle;
   const preflightInput = useMemo(() => ({
     selectedLLMId, selectedImageId, panelCount, customPanelCount,
     maxPanelCount: config.maxPanelCount ?? 30,
-    preset: buildGenerationSnapshot(selectedPresetId, advancedSettings),
-  }), [selectedLLMId, selectedImageId, panelCount, customPanelCount, config.maxPanelCount, selectedPresetId, advancedSettings]);
+    style, companionStyle: normalizedCompanionStyle, stylePairingMode,
+    preset: buildGenerationSnapshot(selectedPresetId, { ...advancedSettings, style, companionStyle: normalizedCompanionStyle, stylePairingMode }),
+  }), [selectedLLMId, selectedImageId, panelCount, customPanelCount, config.maxPanelCount, selectedPresetId, advancedSettings, style, normalizedCompanionStyle, stylePairingMode]);
   const preflight = buildCreationPreflight({ ...preflightInput, config: configSnapshot.config, syncStatus: configSnapshot.syncStatus });
 
   const handleSubmit = useCallback(async (
@@ -402,15 +465,17 @@ export function useContentForm(
       const finalPanelCount = checked.panelCount;
 
       const payload: GenerateRequest = {
+        ...extraPayload,
         topic: inputText,
         style,
+        companionStyle: normalizedCompanionStyle,
+        stylePairingMode,
         contentType: config.contentType,
         seriesId: config.seriesId,
         quality,
         difficulty,
         allowGuideCharacter,
-        ...extraPayload,
-        presetSnapshot: buildGenerationSnapshot(selectedPresetId, advancedSettings),
+        presetSnapshot: preflightInput.preset,
       };
 
       if (finalPanelCount !== null && finalPanelCount > 0) {
@@ -450,23 +515,23 @@ export function useContentForm(
     preflightInput,
     controlMode,
     allowGuideCharacter,
-    advancedSettings,
     difficulty,
     quality,
     referenceEntries,
     referenceImage,
     referenceImages,
     router,
-    selectedPresetId,
     selectedCharacterIds,
     selectedImageId,
     selectedLLMId,
+    normalizedCompanionStyle,
+    stylePairingMode,
     style,
   ]);
 
   return {
     router, configStatus, preflight, effectivePreset: preflightInput.preset,
-    style, setStyle,
+    style, setStyle, companionStyle, setCompanionStyle, stylePairingMode, setStylePairingMode,
     panelCount, setPanelCount,
     customPanelCount, setCustomPanelCount,
     isLoading, error, setError,

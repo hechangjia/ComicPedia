@@ -198,6 +198,23 @@ describe("client phase persistence ordering", () => {
     globalThis.fetch = originalFetch;
   });
 
+  it("keeps both old images accessible when every request in a forced batch fails", async () => {
+    const task = makeImageGenTask();
+    const script = task.script!;
+    script.panels = [0, 1].map(index => ({
+      ...script.panels[0],
+      id: index + 1,
+      imageUrl: `/api/images/old-${index}`,
+      status: "completed",
+    }));
+    getImageAdapterMock.mockReturnValue({ generate: vi.fn().mockRejectedValue(new Error("failed")) });
+    const { runImageGenPhase } = await import("@/lib/client/phases/imageGen");
+    expect(await runImageGenPhase(task, {}, true)).toBe(false);
+    expect(task.status).toBe("script_ready");
+    expect(script.panels.map(panel => panel.status)).toEqual(["failed", "failed"]);
+    expect(script.panels.map(panel => panel.imageUrl)).toEqual(["/api/images/old-0", "/api/images/old-1"]);
+  });
+
   it("stores canonical /api/images urls after image phase persistence succeeds", async () => {
     const task = makeImageGenTask();
     let resolveBase64: ((value: string) => void) | undefined;

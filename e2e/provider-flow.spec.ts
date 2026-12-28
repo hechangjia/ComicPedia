@@ -42,6 +42,7 @@ async function readBody(request: IncomingMessage): Promise<ModelRequest> {
 
 interface Provider {
   imageRequests: number[];
+  imagePrompts: string[];
   streams: number;
   visualChecks: number;
   failSecondImage: boolean;
@@ -51,7 +52,7 @@ interface Provider {
 const test = base.extend<{ provider: Provider }>({
   provider: async ({ request }, provide) => {
     const provider: Provider = {
-      imageRequests: [], streams: 0, visualChecks: 0, failSecondImage: false, failScript: false,
+      imageRequests: [], imagePrompts: [], streams: 0, visualChecks: 0, failSecondImage: false, failScript: false,
     };
     const server = createServer(async (incoming, response) => {
       if (incoming.method !== "POST") {
@@ -81,6 +82,7 @@ const test = base.extend<{ provider: Provider }>({
       if (incoming.url === "/v1/images/generations") {
         const index = panels.findIndex(({ action }) => body.prompt?.includes(action));
         provider.imageRequests.push(index);
+        provider.imagePrompts.push(body.prompt ?? "");
         if (index === 1 && provider.failSecondImage) {
           return json(response, { error: "Offline image service unavailable" }, 503);
         }
@@ -239,4 +241,51 @@ test("restarts a failed script from the result page", async ({ page, request, pr
   await expectPersistedImages(page);
   expect(provider.streams).toBeGreaterThan(1);
   expect(provider.imageRequests.toSorted()).toEqual([0, 1]);
+});
+
+test("persists supporting style selection and sends both style cues to image generation", async ({ page, request, provider }) => {
+  await page.goto("/create?mode=novel");
+  await page.getByRole("button", { name: "历史 朝代更迭，人物命运", exact: true }).click();
+  await page.getByRole("button", { name: "✨ 推荐", exact: true }).click();
+  await page.getByRole("button", { name: /连环画/ }).click();
+  await page.getByRole("button", { name: "辅助搭配" }).click();
+  await page.getByRole("button", { name: /水墨风格/ }).last().click();
+  await page.getByPlaceholder(/粘贴小说中的精彩片段/).fill("英雄走过桥边，进入城门。");
+  await page.getByPlaceholder("自定义").fill("2");
+  await page.getByLabel("生成预设").selectOption("one-click-full");
+  await page.getByRole("button", { name: "生成小说场景漫画" }).click();
+  await expect(page).toHaveURL(/\/result\/[^/]+$/, { timeout: 15_000 });
+  const id = new URL(page.url()).pathname.split("/").pop()!;
+  const task = await waitForTask(request, id, "completed");
+  expect(task.script).toMatchObject({ style: "lianhuanhua", companionStyle: "inkwash", stylePairingMode: "supporting" });
+  expect(provider.imagePrompts).toHaveLength(2);
+  expect(provider.imagePrompts.every((prompt) => /lianhuanhua/i.test(prompt))).toBe(true);
+  expect(provider.imagePrompts.every((prompt) => /misty ink gradients and generous negative space/i.test(prompt))).toBe(true);
+  await page.reload();
+  await expect(page.getByRole("img", { name: panels[0].scene, exact: true })).toBeVisible();
+  expect((await readTask(request, id)).script).toMatchObject({ style: "lianhuanhua", companionStyle: "inkwash" });
+});
+
+test("sends contrast style only to the narrative middle panel", async ({ page, request, provider }) => {
+  await page.goto("/create?mode=novel");
+  await page.getByRole("button", { name: "历史 朝代更迭，人物命运", exact: true }).click();
+  await page.getByRole("button", { name: "✨ 推荐", exact: true }).click();
+  await page.getByRole("button", { name: /连环画/ }).click();
+  await page.getByRole("button", { name: "对比搭配" }).click();
+  await page.getByRole("button", { name: /水墨风格/ }).last().click();
+  await page.getByPlaceholder(/粘贴小说中的精彩片段/).fill("英雄走过桥边，进入城门。");
+  await page.getByPlaceholder("自定义").fill("2");
+  await page.getByLabel("生成预设").selectOption("one-click-full");
+  await page.getByRole("button", { name: "生成小说场景漫画" }).click();
+  await expect(page).toHaveURL(/\/result\/[^/]+$/, { timeout: 15_000 });
+  const id = new URL(page.url()).pathname.split("/").pop()!;
+  const task = await waitForTask(request, id, "completed");
+  expect(task.script).toMatchObject({ stylePairingMode: "contrast", companionStyle: "inkwash" });
+  expect(provider.imagePrompts).toHaveLength(2);
+  const firstPrompt = provider.imagePrompts.find((prompt) => prompt.includes(panels[0].action));
+  const middlePrompt = provider.imagePrompts.find((prompt) => prompt.includes(panels[1].action));
+  expect(firstPrompt).toMatch(/lianhuanhua/i);
+  expect(firstPrompt).not.toMatch(/ink wash|inkwash/i);
+  expect(middlePrompt).toMatch(/ink wash|inkwash/i);
+  expect(middlePrompt).not.toMatch(/lianhuanhua/i);
 });

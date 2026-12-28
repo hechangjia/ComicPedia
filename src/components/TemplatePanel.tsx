@@ -2,6 +2,7 @@
 
 import { useState, useRef } from "react";
 import type { ContentType } from "@/lib/types";
+import { formatStyleSelection } from "@/lib/config/styleSelection";
 import { X, ChevronDown } from "lucide-react";
 
 import {
@@ -20,12 +21,13 @@ interface TemplatePanelProps {
 
 export function TemplatePanel({ contentType, onSelect }: TemplatePanelProps) {
   const [expanded, setExpanded] = useState(false);
-  const [templates, setTemplates] = useState(() => getTemplatesByType(contentType));
+  const [, setRevision] = useState(0);
+  const templates = getTemplatesByType(contentType);
   const [importError, setImportError] = useState("");
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Refresh templates when contentType or expanded changes
-  const refreshTemplates = () => setTemplates(getTemplatesByType(contentType));
+  const refreshTemplates = () => setRevision((previous) => previous + 1);
 
   const handleDelete = (id: string) => {
     deleteCustomTemplate(id);
@@ -111,6 +113,7 @@ export function TemplatePanel({ contentType, onSelect }: TemplatePanelProps) {
                   <div className="text-xs text-muted-foreground line-clamp-1 mt-0.5">
                     {tpl.description}
                   </div>
+                  <p className="text-xs text-muted-foreground mt-1">{formatStyleSelection(tpl)}</p>
                   <div className="flex gap-1 mt-1.5 flex-wrap">
                     {tpl.tags.map((tag) => (
                       <span

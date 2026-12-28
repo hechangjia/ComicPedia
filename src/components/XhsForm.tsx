@@ -1,11 +1,9 @@
 "use client";
 
 import { useState, useCallback, useEffect } from "react";
-import { ChevronDown, ChevronUp } from "lucide-react";
 import { useContentForm } from "@/hooks/useContentForm";
-import type { ComicStyle } from "@/lib/types";
-import { StyleSelector } from "./StyleSelector";
-import { PanelCountSelector } from "./PanelCountSelector";
+import { CreationStyleSettings } from "./CreationStyleSettings";
+import type { CreationFormProps } from "./creationFormProps";
 import { ReferenceImagePanel } from "./ReferenceImagePanel";
 import { ModelSelector } from "./ModelSelector";
 import { CharacterPicker } from "./CharacterPicker";
@@ -23,7 +21,7 @@ const EXAMPLE_TOPICS = [
   "独居女生安全指南",
 ];
 
-export function XhsForm({ initialTopic = "", initialStyle, seriesId }: { initialTopic?: string; initialStyle?: ComicStyle; seriesId?: string }) {
+export function XhsForm({ initialTopic = "", initialStyle, seriesId, initialPanelCount, initialCompanionStyle, initialStylePairingMode }: CreationFormProps) {
   const [topic, setTopic] = useState(initialTopic);
 
   const form = useContentForm(
@@ -31,6 +29,9 @@ export function XhsForm({ initialTopic = "", initialStyle, seriesId }: { initial
       contentType: "xiaohongshu",
       seriesId,
       initialStyle,
+      initialPanelCount,
+      initialCompanionStyle,
+      initialStylePairingMode,
       defaultStyle: "infographic",
       maxPanelCount: 20,
       emptyInputMessage: "请先输入内容，再生成参考图",
@@ -39,7 +40,6 @@ export function XhsForm({ initialTopic = "", initialStyle, seriesId }: { initial
   );
 
   const getDraftInputText = form.getDraftInputText;
-  const [showAdvanced, setShowAdvanced] = useState(false);
 
   //恢复草稿文本
   useEffect(() => {
@@ -84,16 +84,7 @@ export function XhsForm({ initialTopic = "", initialStyle, seriesId }: { initial
           disabled={form.isLoading}
         />
 
-        <StyleSelector value={form.style} onChange={form.setStyle} disabled={form.isLoading} />
-
-        <PanelCountSelector
-          panelCount={form.panelCount}
-          customPanelCount={form.customPanelCount}
-          onPanelCountChange={form.setPanelCount}
-          onCustomPanelCountChange={form.setCustomPanelCount}
-          disabled={form.isLoading}
-          max={20}
-        />
+        <CreationStyleSettings form={form} contentType="xiaohongshu" maxPanelCount={20} />
 
         <QualitySelector value={form.quality} onChange={form.setQuality} disabled={form.isLoading} />
 

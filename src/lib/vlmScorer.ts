@@ -1,3 +1,4 @@
+import { resolvePanelStyle } from "@/lib/config/stylePairing";
 import type { VisionRuntime } from "./visionRuntime";
 import { modelRequestBody } from "./providers/modelRequestBody";
 import { modelEndpoint } from "./providers/endpoints";
@@ -293,7 +294,7 @@ export async function evaluateSinglePanelVisualQuality(
     panelIndex,
     imageBase64,
     panel.imagePrompt,
-    panel.styleOverride ?? script.style,
+    resolvePanelStyle(script, panelIndex).activeStyle,
     script.panels.length,
     vlmConfig,
     runtime,
@@ -347,7 +348,7 @@ export async function evaluateVisualQuality(
         index,
         imageBase64,
         panel.imagePrompt,
-        panel.styleOverride ?? script.style,
+        resolvePanelStyle(script, index).activeStyle,
         script.panels.length,
         vlmConfig,
         runtime,

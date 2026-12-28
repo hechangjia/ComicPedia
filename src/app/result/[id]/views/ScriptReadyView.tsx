@@ -167,6 +167,9 @@ export function ScriptReadyView({
       {!isSimpleMode && task.status === "script_ready" && (
         <StyleSwitcher
           currentStyle={task.script.style}
+          companionStyle={task.script.companionStyle}
+          pairingMode={task.script.stylePairingMode}
+          panelCount={task.script.panels.length}
           generatingAll={actions.generatingAll}
           onChangeStyle={actions.handleChangeStyle}
         />

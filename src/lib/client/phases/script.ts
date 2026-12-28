@@ -5,9 +5,15 @@ import { repairScript } from "@/lib/scriptRepair";
 import { reviewPanelClaims } from "@/lib/accuracy/claimReview";
 import { repairAccuracyIssues } from "@/lib/accuracy/repair";
 import { stripDisallowedGuideCharacterFromScript } from "@/lib/guideCharacterPolicy";
+import { getSeries } from "@/lib/client/db";
+import { mergeSeriesRecap, resolveSeriesContinuity, type SeriesContinuityContext } from "@/lib/seriesContinuity";
 import { QUALITY_PRESETS } from "@/lib/config/quality";
 import { buildCharacterContext, inferAppearingCharacters } from "@/lib/characterContext";
-import { getCharacter, saveTask, notifyListeners, traceStart, traceEnd, traceSkip } from "./shared";
+import { getCharacter, getTask, saveTask, notifyListeners, traceStart, traceEnd, traceSkip } from "./shared";
+
+function applySeriesSeed(script: ComicScript, context: SeriesContinuityContext | undefined): void {
+  if (context?.seed !== undefined) script.seed = context.seed;
+}
 
 /**
  * Phase 1: Script Generation + validation + repair + accuracy review.
@@ -69,26 +75,29 @@ export async function runScriptPhase(
     } catch { /* relations are optional enrichment — degrade gracefully */ }
   }
 
-  // Fetch arc snapshots for series continuity
-  let seriesContext: { episodeNumber: number; seriesTitle: string; previousRecap?: string } | undefined;
-  if (request.seriesId && characters.length > 0) {
+  let seriesContext: SeriesContinuityContext | undefined;
+  if (request.seriesId) {
     try {
-      const names = characters.map(c => c.name).join(",");
-      const snapRes = await fetch(`/api/series/${request.seriesId}/arc-snapshots?characterNames=${encodeURIComponent(names)}`);
-      if (snapRes.ok) {
-        const snapshots = await snapRes.json();
-        const seriesRes = await fetch(`/api/series/${request.seriesId}`);
-        if (seriesRes.ok) {
-          const series = await seriesRes.json();
-          const recap = snapshots
-            .map((s: { episodeNumber: number; title: string; characterSummary: string }) =>
-              `Episode ${s.episodeNumber} "${s.title}": ${s.characterSummary}`)
-            .join("\n");
-          seriesContext = {
-            episodeNumber: (series.episodes?.length ?? 0) + 1,
-            seriesTitle: series.title,
-            previousRecap: recap || undefined,
-          };
+      const series = await getSeries(request.seriesId);
+      if (series) {
+        seriesContext = await resolveSeriesContinuity(series, task.id, getTask);
+        if (characters.length > 0) {
+          const currentIndex = series.episodes.findIndex((episode) => episode.taskId === task.id);
+          const priorIds = (currentIndex < 0 ? series.episodes : series.episodes.slice(0, currentIndex))
+            .filter((episode) => episode.status === "completed")
+            .map((episode) => episode.taskId);
+          const names = characters.map((character) => character.name).join(",");
+          const snapshotsResponse = await fetch(`/api/series/${request.seriesId}/arc-snapshots?characterNames=${encodeURIComponent(names)}`);
+          if (snapshotsResponse.ok) {
+            const snapshots = await snapshotsResponse.json() as Array<{ taskId: string; episodeNumber: number; title: string; characterSummary: string }>;
+            const allowed = new Set(priorIds);
+            const arcRecap = snapshots.filter((snapshot) => allowed.has(snapshot.taskId))
+              .map((snapshot) => `Episode ${snapshot.episodeNumber} "${snapshot.title}": ${snapshot.characterSummary}`).join("\n");
+            if (arcRecap) {
+              const ending = seriesContext.previousRecap;
+              seriesContext.previousRecap = mergeSeriesRecap(arcRecap, ending);
+            }
+          }
         }
       }
     } catch { /* series context is optional enrichment */ }
@@ -124,6 +133,8 @@ export async function runScriptPhase(
       request.allowGuideCharacter,
       task.narrativeOutline,
       task.factPack,
+      request.companionStyle,
+      request.stylePairingMode,
     );
   } catch (streamErr) {
     if (signal?.aborted) throw streamErr;
@@ -146,10 +157,17 @@ export async function runScriptPhase(
       request.allowGuideCharacter,
       task.narrativeOutline,
       task.factPack,
+      request.companionStyle,
+      request.stylePairingMode,
     );
   }
 
   task.streamText = undefined;
+
+  // Preserve the user-selected style pairing in the durable script snapshot.
+  script.style = request.style;
+  script.companionStyle = request.companionStyle;
+  script.stylePairingMode = request.stylePairingMode;
 
   if (request.allowGuideCharacter === false && !character) {
     script = stripDisallowedGuideCharacterFromScript(script);
@@ -165,6 +183,7 @@ export async function runScriptPhase(
     script.controlMode = request.controlMode;
   }
 
+  if (seriesContext?.seed !== undefined) script.seed = seriesContext.seed;
   task.script = script;
   task.progress = 30;
 
@@ -248,6 +267,10 @@ export async function runScriptPhase(
       const repaired = await repairAccuracyIssues(script, accuracyReview, task.factPack, request.llmConfig);
       if (!repaired) break;
       script = repaired;
+      script.style = request.style;
+      script.companionStyle = request.companionStyle;
+      script.stylePairingMode = request.stylePairingMode;
+      applySeriesSeed(script, seriesContext);
       task.script = script;
       accuracyReview = reviewPanelClaims(script, task.factPack);
     }
@@ -256,7 +279,12 @@ export async function runScriptPhase(
 
     if (accuracyReview.status === "blocked") {
       traceEnd(task, "accuracy", "高风险事实冲突，脚本未通过准确性校验");
+      script.style = request.style;
+      script.companionStyle = request.companionStyle;
+      script.stylePairingMode = request.stylePairingMode;
+      applySeriesSeed(script, seriesContext);
       task.script = script;
+      task.streamText = undefined;
       task.status = "failed";
       task.error = "高风险事实冲突，脚本未通过准确性校验";
       task.accuracyErrorSummary = {
@@ -276,6 +304,8 @@ export async function runScriptPhase(
     traceSkip(task, "accuracy");
   }
 
+  task.progress = 30;
+  task.streamText = undefined;
   task.status = "script_ready";
   task.updatedAt = new Date();
   await saveTask(task);

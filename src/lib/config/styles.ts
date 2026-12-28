@@ -151,6 +151,13 @@ export const STYLE_META: Record<ComicStyle, StyleMeta> = {
     modifier: "best quality, childlike crayon and pastel illustration, thick wobbly hand-drawn outlines, soft wax crayon coloring with visible strokes, pastel chalk texture, naive art style with charming imperfections, rounded cartoon characters with dot eyes, warm muted color palette on off-white background, kindergarten drawing aesthetic, playful and whimsical, scattered decorative doodles (stars hearts swirls)",
     negativePrompt: "photorealistic, 3D render, sharp clean lines, digital art, smooth gradients, dark background, realistic proportions, professional illustration",
   },
+  lianhuanhua: { label: "连环画", icon: "📚", group: "traditional", desc: "线描叙事，传统分镜", description: "中国传统连环画，细密墨线，人物比例自然，场景叙事清晰", modifier: "Chinese lianhuanhua sequential art, fine ink contour lines, natural human proportions, expressive gestures, detailed narrative scenery, restrained monochrome palette", negativePrompt: "photorealistic, 3D render, pixel art, neon colors" },
+  gongbi: { label: "工笔重彩", icon: "🦚", group: "traditional", desc: "精细勾线，层染重彩", description: "中国工笔重彩，精细勾线，层层设色，装饰细节丰富", modifier: "Chinese gongbi meticulous painting, delicate controlled outlines, layered mineral pigments, rich restrained colors, silk texture, botanical detail", negativePrompt: "rough sketch, pixel art, neon colors, 3D render" },
+  woodcut: { label: "木刻版画", icon: "🪵", group: "traditional", desc: "刀刻线条，黑白对比", description: "木刻版画，清晰刀痕，大块黑白对比，粗粝纸张纹理", modifier: "woodcut print illustration, carved angular lines, bold black and white shapes, rough paper texture, visible gouge marks, high contrast", negativePrompt: "smooth gradients, photorealistic, watercolor, 3D render" },
+  paperCut: { label: "剪纸", icon: "✂️", group: "traditional", desc: "镂空轮廓，民俗装饰", description: "中国剪纸艺术，镂空连接结构，红白色块，民俗装饰", modifier: "Chinese paper cut illustration, connected cutout silhouettes, red and white palette, symmetrical folk motifs, crisp paper edges, flat layered paper", negativePrompt: "photorealistic, smooth gradients, volumetric lighting, 3D render" },
+  noir: { label: "黑色电影", icon: "🌃", group: "realistic", desc: "明暗切割，悬疑电影感", description: "黑色电影风格，低调光照，强烈明暗，悬疑都市氛围", modifier: "film noir illustration, low key lighting, stark chiaroscuro, deep black shadows, monochrome cinematic composition, rain soaked urban atmosphere", negativePrompt: "pastel colors, cute, chibi, bright saturated colors, flat design" },
+  storybook: { label: "绘本", icon: "📕", group: "cartoon", desc: "温暖笔触，童话叙事", description: "温暖绘本插画，柔和笔触，亲切人物，适合童话与儿童叙事", modifier: "storybook illustration, soft painterly brushwork, warm gentle palette, charming expressive characters, tactile paper texture, whimsical narrative scenery", negativePrompt: "photorealistic, horror, neon colors, harsh shadows, 3D render" },
+
 };
 
 /** 有序的风格列表（UI 默认展示顺序） */
@@ -228,3 +235,10 @@ ${meta.modifier}
 ${meta.negativePrompt ? `\n禁止出现的元素：${meta.negativePrompt}` : ""}`
 ;
 }
+
+/** @deprecated Use getStyleCompatibility from styleStrategy. */
+export const STYLE_CONFLICTS: Partial<Record<ComicStyle, ComicStyle[]>> = {
+  realistic: ['chibi', 'pixel', 'flat'], watercolor: ['pixel', 'flat'], inkwash: ['pixel', 'anime'], pixel: ['watercolor', 'realistic', 'inkwash'], manga: ['watercolor', 'flat'],
+};
+/** @deprecated Use getStyleRecommendations from styleStrategy. */
+export const STYLE_COMBINATION_NOTES: Partial<Record<ComicStyle, string>> = Object.fromEntries(STYLE_ORDER.map(style => [style, STYLE_META[style].desc]));

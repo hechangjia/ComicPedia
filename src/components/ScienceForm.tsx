@@ -3,9 +3,8 @@
 import { useState, useCallback, useEffect } from "react";
 import { ChevronDown, ChevronUp } from "lucide-react";
 import { useContentForm } from "@/hooks/useContentForm";
-import type { ComicStyle } from "@/lib/types";
-import { StyleSelector } from "./StyleSelector";
-import { PanelCountSelector } from "./PanelCountSelector";
+import { CreationStyleSettings } from "./CreationStyleSettings";
+import type { CreationFormProps } from "./creationFormProps";
 import { ReferenceImagePanel } from "./ReferenceImagePanel";
 import { ModelSelector } from "./ModelSelector";
 import { CharacterPicker } from "./CharacterPicker";
@@ -25,7 +24,7 @@ const EXAMPLE_TOPICS = [
   "蜜蜂怎么采蜜",
 ];
 
-export function ScienceForm({ initialTopic = "", initialStyle, seriesId }: { initialTopic?: string; initialStyle?: ComicStyle; seriesId?: string }) {
+export function ScienceForm({ initialTopic = "", initialStyle, seriesId, initialPanelCount, initialCompanionStyle, initialStylePairingMode }: CreationFormProps) {
   const [topic, setTopic] = useState(initialTopic);
   const [showAdvanced, setShowAdvanced] = useState(false);
 
@@ -34,6 +33,9 @@ export function ScienceForm({ initialTopic = "", initialStyle, seriesId }: { ini
       contentType: "science",
       seriesId,
       initialStyle,
+      initialPanelCount,
+      initialCompanionStyle,
+      initialStylePairingMode,
       defaultStyle: "flat",
       showGuideCharacterToggle: true,
       defaultAllowGuideCharacter: false,
@@ -79,7 +81,7 @@ export function ScienceForm({ initialTopic = "", initialStyle, seriesId }: { ini
             disabled={form.isLoading}
           />
 
-          <StyleSelector value={form.style} onChange={form.setStyle} disabled={form.isLoading} />
+          <CreationStyleSettings form={form} contentType="science" />
 
           <QualitySelector value={form.quality} onChange={form.setQuality} disabled={form.isLoading} />
         </div>
@@ -107,14 +109,6 @@ export function ScienceForm({ initialTopic = "", initialStyle, seriesId }: { ini
               <AdvancedGenerationSettings
                 value={form.effectivePreset}
                 onChange={(patch) => form.setAdvancedSettings((previous) => ({ ...previous, ...patch }))}
-                disabled={form.isLoading}
-              />
-
-              <PanelCountSelector
-                panelCount={form.panelCount}
-                customPanelCount={form.customPanelCount}
-                onPanelCountChange={form.setPanelCount}
-                onCustomPanelCountChange={form.setCustomPanelCount}
                 disabled={form.isLoading}
               />
 

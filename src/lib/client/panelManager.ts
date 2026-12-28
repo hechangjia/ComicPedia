@@ -1,3 +1,4 @@
+import { resolvePanelStyle } from "@/lib/config/stylePairing";
 import { ComicPanel, GenerateTask, PartialImageGenConfig, ComicScript, ZImageExtraBody } from "@/lib/types";
 import { getImageAdapter } from "@/lib/imageGen";
 import { urlToBase64 } from "@/lib/utils";
@@ -142,7 +143,7 @@ export async function regeneratePanel(
   if (!panel) throw new Error(`面板 ${panelIndex} 不存在`);
 
   // 归档旧图到版本历史
-  if (panel.imageUrl && panel.imageUrl.startsWith("data:image")) {
+  if (panel.imageUrl) {
     const lastVersion = panel.imageVersions?.[panel.imageVersions.length - 1];
     if (!lastVersion || lastVersion.imageUrl !== panel.imageUrl) {
       pushImageVersion(panel, panel.imageUrl);
@@ -158,16 +159,18 @@ export async function regeneratePanel(
   const controller = new AbortController();
   abortControllers.set(abortKey(taskId, panelIndex), controller);
 
+  let generationError: Error | undefined;
   try {
     const characterDesc = script.characterDescription;
     const baseSeed = script.seed;
 
-    const prompt = buildEnhancedPrompt(panel.imagePrompt, panelIndex, characterDesc, panel.styleOverride ?? script.style, script.panels.length);
+    const pairing = resolvePanelStyle(script, panelIndex);
+    const prompt = buildEnhancedPrompt(panel.imagePrompt, panelIndex, characterDesc, pairing.activeStyle, script.panels.length, task.narrativeOutline?.panels[panelIndex]?.suggestedComposition, pairing.accent);
     const mergedConfig = mergeReferenceImage(imageConfig, script, panel, panelIndex);
     const adapter = getImageAdapter(mergedConfig);
     const panelSeed = seedOverride ?? (baseSeed !== undefined ? baseSeed + panelIndex : undefined);
     const imageUrl = await withRetry(
-      () => adapter.generate(prompt, panel.styleOverride ?? script.style, panelSeed, controller.signal),
+      () => adapter.generate(prompt, pairing.activeStyle, panelSeed, controller.signal),
       { maxRetries: 2, baseDelay: 1000 },
       controller.signal,
     );
@@ -177,13 +180,13 @@ export async function regeneratePanel(
     panel.imageUrl = finalImageUrl;
     pushImageVersion(panel, finalImageUrl);
   } catch (err) {
+    generationError = err instanceof Error ? err : new Error(String(err));
     console.error(`Panel ${panelIndex} regeneration failed:`, err);
     panel.status = "failed";
 
     if (panel.imageVersions && panel.imageVersions.length > 0) {
       const lastVersion = panel.imageVersions[panel.imageVersions.length - 1];
       panel.imageUrl = lastVersion.imageUrl;
-      panel.status = "completed";
     }
   }
 
@@ -209,4 +212,5 @@ export async function regeneratePanel(
     await saveTask(freshTask);
     notifyListeners(freshTask);
   }
+  if (generationError) throw generationError;
 }

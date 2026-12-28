@@ -7,6 +7,7 @@ import path from "path";
 import fs from "fs";
 import type { GenerateTask, Character, CharacterRelation, UserAPIConfigV2, ComicScript, TaskJobRecord, TaskListItem, TaskOrigin } from "@/lib/types";
 import { addEpisode, type Series } from "@/lib/series";
+import { normalizeStyleSelection } from "@/lib/config/styleSelection";
 import type { ServerScriptReplayPayload } from "@/lib/server/taskOrchestrator/replay";
 import { DEFAULT_TASK_ORIGIN, inferTaskOrigin, normalizeTaskOrigin } from "@/lib/taskOrigin";
 import { isJsonObject, validateGenerateRequest } from "./requestValidation";
@@ -175,6 +176,9 @@ runAddColumnMigration("tasks", "tags TEXT DEFAULT '[]'");
 runAddColumnMigration("tasks", "favorited INTEGER DEFAULT 0");
 runAddColumnMigration("characters", "metadata TEXT");
 runAddColumnMigration("characters", "personality TEXT");
+runAddColumnMigration("series", "companion_style TEXT");
+runAddColumnMigration("series", "style_pairing_mode TEXT");
+runAddColumnMigration("series", "seed INTEGER");
 runAddColumnMigration("task_jobs", "panel_index INTEGER");
 runAddColumnMigration("task_jobs", "provider TEXT");
 runAddColumnMigration("task_jobs", "model TEXT");
@@ -239,6 +243,8 @@ const stmtGetTaskSummariesPaged = db.prepare(`
     json_extract(script, '$.title') AS title,
     json_extract(script, '$.topic') AS topic,
     json_extract(script, '$.style') AS style,
+    json_extract(script, '$.companionStyle') AS companion_style,
+    json_extract(script, '$.stylePairingMode') AS style_pairing_mode,
     COALESCE(json_array_length(json_extract(script, '$.panels')), 0) AS panel_count,
     json_extract(script, '$.panels[0].imageUrl') AS cover_image_url
   FROM tasks
@@ -632,6 +638,8 @@ type TaskSummaryRow = {
   title: string | null;
   topic: string | null;
   style: string | null;
+  companion_style: string | null;
+  style_pairing_mode: string | null;
   panel_count: number | null;
   cover_image_url: string | null;
 };
@@ -676,6 +684,8 @@ function rowToTaskSummary(row: TaskSummaryRow): TaskListItem {
       title: row.title ?? undefined,
       topic: row.topic ?? undefined,
       style: row.style as NonNullable<TaskListItem["scriptSummary"]>["style"],
+      companionStyle: row.companion_style as NonNullable<TaskListItem["scriptSummary"]>["companionStyle"],
+      stylePairingMode: row.style_pairing_mode as NonNullable<TaskListItem["scriptSummary"]>["stylePairingMode"],
       panelCount: row.panel_count ?? 0,
       coverImageUrl: row.cover_image_url ?? undefined,
     },
@@ -684,6 +694,9 @@ function rowToTaskSummary(row: TaskSummaryRow): TaskListItem {
 
 export function upsertTask(task: GenerateTask & { serverScriptReplay?: ServerScriptReplayPayload }): void {
   stmtInsertTask.run(taskToRow(task));
+  // Keep an already reserved series episode in sync for every persistence path,
+  // including recovery and generic task upserts outside the script-run fence.
+  if (task.status === "completed" || task.status === "script_ready") syncSeriesEpisodeFromTask(task);
 }
 
 // Server-only execution fencing. Generic upserts intentionally omit this token:
@@ -1154,9 +1167,9 @@ export function clearAllCharacters(): number {
 
 const stmtInsertSeries = db.prepare(`
   INSERT OR REPLACE INTO series
-    (id, title, description, content_type, style, character_description, character_ids, episodes, cover_url, created_at, updated_at)
+    (id, title, description, content_type, style, companion_style, style_pairing_mode, seed, character_description, character_ids, episodes, cover_url, created_at, updated_at)
   VALUES
-    (@id, @title, @description, @content_type, @style, @character_description, @character_ids, @episodes, @cover_url, @created_at, @updated_at)
+    (@id, @title, @description, @content_type, @style, @companion_style, @style_pairing_mode, @seed, @character_description, @character_ids, @episodes, @cover_url, @created_at, @updated_at)
 `);
 
 const stmtGetSeries = db.prepare("SELECT * FROM series WHERE id = ?");
@@ -1164,12 +1177,16 @@ const stmtGetAllSeries = db.prepare("SELECT * FROM series ORDER BY updated_at DE
 const stmtDeleteSeries = db.prepare("DELETE FROM series WHERE id = ?");
 
 function seriesToRow(s: Series) {
+  const selection = normalizeStyleSelection(s);
   return {
     id: s.id,
     title: s.title,
     description: s.description,
     content_type: s.contentType,
     style: s.style,
+    companion_style: selection.companionStyle ?? null,
+    style_pairing_mode: selection.stylePairingMode,
+    seed: s.seed ?? null,
     character_description: s.characterDescription ?? null,
     character_ids: s.characterIds ? JSON.stringify(s.characterIds) : null,
     episodes: JSON.stringify(s.episodes),
@@ -1180,12 +1197,16 @@ function seriesToRow(s: Series) {
 }
 
 function rowToSeries(row: Record<string, unknown>): Series {
+  const styleSelection = normalizeStyleSelection({ style: row.style, companionStyle: row.companion_style, stylePairingMode: row.style_pairing_mode });
   return {
     id: row.id as string,
     title: row.title as string,
     description: row.description as string,
     contentType: row.content_type as Series["contentType"],
-    style: row.style as Series["style"],
+    style: styleSelection.style ?? "flat",
+    companionStyle: styleSelection.companionStyle,
+    stylePairingMode: styleSelection.stylePairingMode,
+    seed: (row.seed as number) ?? undefined,
     characterDescription: (row.character_description as string) ?? undefined,
     characterIds: safeJsonParse(row.character_ids as string | null),
     episodes: safeJsonParse(row.episodes as string) ?? [],
@@ -1236,11 +1257,16 @@ export function createTaskInSeries(
 
 /** Called within the task transaction so episode progress follows the persisted task. */
 function syncSeriesEpisodeFromTask(task: GenerateTask): void {
+  // Prefer the explicit series id, then recover the reservation by task id so
+  // older tasks without generationConfig still synchronize correctly.
   const seriesId = task.generationConfig?.seriesId;
-  const title = task.script?.title.trim();
-  if (!seriesId || !title) return;
-  const series = getSeriesById(seriesId);
+  const series = seriesId
+    ? getSeriesById(seriesId)
+    : getAllSeriesList().find((candidate) => candidate.episodes.some((episode) => episode.taskId === task.id));
   if (!series) return;
+  const reserved = series.episodes.find((episode) => episode.taskId === task.id);
+  const title = task.script?.title?.trim() || reserved?.title?.trim();
+  if (!title) return;
 
   const next = addEpisode(series, task.id, title);
   const episodes = next.episodes.map((episode) => {

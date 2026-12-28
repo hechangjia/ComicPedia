@@ -13,8 +13,8 @@ import { Spinner } from "@/components/ui/Spinner";
 import type { ComicStyle, ContentType } from "@/lib/types";
 import type { ComicTemplate } from "@/lib/config/templates";
 import { getSeries } from "@/lib/client/db";
+import { formatStyleSelection } from "@/lib/config/styleSelection";
 import type { Series } from "@/lib/series";
-import { STYLE_META } from "@/lib/config/styles";
 import { Layers, Globe, FlaskConical, ScrollText, BookOpen, Smartphone, type LucideIcon } from "lucide-react";
 
 
@@ -69,11 +69,15 @@ export function FormLayout({ defaultTab = "wikipedia" }: FormLayoutProps) {
     router.replace(`/create?${params.toString()}`, { scroll: false });
   }, [router, searchParams]);
 
-  const [seed, setSeed] = useState<{ routeKey: string; topic: string; style?: ComicStyle; version: number } | null>(null);
+  const [seed, setSeed] = useState<{ routeKey: string; topic: string; style?: ComicStyle; companionStyle?: ComicStyle; stylePairingMode?: "single" | "supporting" | "contrast"; genre?: ComicTemplate["genre"]; panelCount?: number; version: number } | null>(null);
   const currentSeed = seed?.routeKey === routeKey ? seed : null;
   const formKey = JSON.stringify([routeKey, currentSeed?.version]);
   const initialTopic = currentSeed?.topic ?? topicParam;
   const initialStyle = currentSeed?.style ?? seriesInfo?.style;
+  const initialPanelCount = currentSeed?.panelCount;
+  const initialCompanionStyle = currentSeed?.style ? currentSeed.companionStyle : seriesInfo?.companionStyle;
+  const initialStylePairingMode = currentSeed?.style ? currentSeed.stylePairingMode : seriesInfo?.stylePairingMode;
+  const initialGenre = currentSeed?.genre;
 
   useEffect(() => {
     if (!seriesParam) return;
@@ -90,7 +94,7 @@ export function FormLayout({ defaultTab = "wikipedia" }: FormLayoutProps) {
   const handleTemplateSelect = useCallback((template: ComicTemplate) => {
     const tab = findTab(template.contentType);
     if (tab) selectTab(tab);
-    setSeed((previous) => ({ routeKey, topic: template.topic, style: template.style, version: (previous?.version ?? 0) + 1 }));
+    setSeed((previous) => ({ routeKey, topic: template.topic, style: template.style, companionStyle: template.companionStyle, stylePairingMode: template.stylePairingMode, genre: template.genre, panelCount: template.panelCount, version: (previous?.version ?? 0) + 1 }));
   }, [routeKey, selectTab, setSeed]);
 
   const handleInspirationSelect = useCallback((topic: string) => {
@@ -141,7 +145,7 @@ export function FormLayout({ defaultTab = "wikipedia" }: FormLayoutProps) {
                 续写连载：{seriesInfo.title} · 第 {seriesInfo.episodes.length + 1} 集
               </p>
               <p className="text-xs text-info mt-0.5">
-                已有 {seriesInfo.episodes.length} 集 · {STYLE_META[seriesInfo.style]?.label} 风格
+                已有 {seriesInfo.episodes.length} 集 · {formatStyleSelection(seriesInfo)}
                 {seriesInfo.characterDescription && " · 角色已继承"}
               </p>
               {seriesInfo.description && <p className="text-xs text-info mt-1">{seriesInfo.description}</p>}
@@ -159,11 +163,11 @@ export function FormLayout({ defaultTab = "wikipedia" }: FormLayoutProps) {
         </p>
       ) : (
         <>
-          {activeTab === "wikipedia" && <WikipediaForm key={`wiki-${formKey}`} initialTopic={initialTopic} initialStyle={initialStyle} seriesId={seriesParam} />}
-          {activeTab === "science" && <ScienceForm key={`science-${formKey}`} initialTopic={initialTopic} initialStyle={initialStyle} seriesId={seriesParam} />}
-          {activeTab === "poetry" && <PoetryForm key={`poetry-${formKey}`} initialContent={initialTopic} initialStyle={initialStyle} seriesId={seriesParam} />}
-          {activeTab === "novel" && <NovelForm key={`novel-${formKey}`} initialContent={initialTopic} initialStyle={initialStyle} seriesId={seriesParam} />}
-          {activeTab === "xiaohongshu" && <XhsForm key={`xhs-${formKey}`} initialTopic={initialTopic} initialStyle={initialStyle} seriesId={seriesParam} />}
+          {activeTab === "wikipedia" && <WikipediaForm key={`wiki-${formKey}`} initialTopic={initialTopic} initialStyle={initialStyle} seriesId={seriesParam} initialPanelCount={initialPanelCount} initialCompanionStyle={initialCompanionStyle} initialStylePairingMode={initialStylePairingMode} initialGenre={initialGenre} />}
+          {activeTab === "science" && <ScienceForm key={`science-${formKey}`} initialTopic={initialTopic} initialStyle={initialStyle} seriesId={seriesParam} initialPanelCount={initialPanelCount} initialCompanionStyle={initialCompanionStyle} initialStylePairingMode={initialStylePairingMode} initialGenre={initialGenre} />}
+          {activeTab === "poetry" && <PoetryForm key={`poetry-${formKey}`} initialContent={initialTopic} initialStyle={initialStyle} seriesId={seriesParam} initialPanelCount={initialPanelCount} initialCompanionStyle={initialCompanionStyle} initialStylePairingMode={initialStylePairingMode} initialGenre={initialGenre} />}
+          {activeTab === "novel" && <NovelForm key={`novel-${formKey}`} initialContent={initialTopic} initialStyle={initialStyle} seriesId={seriesParam} initialPanelCount={initialPanelCount} initialCompanionStyle={initialCompanionStyle} initialStylePairingMode={initialStylePairingMode} initialGenre={initialGenre} />}
+          {activeTab === "xiaohongshu" && <XhsForm key={`xhs-${formKey}`} initialTopic={initialTopic} initialStyle={initialStyle} seriesId={seriesParam} initialPanelCount={initialPanelCount} initialCompanionStyle={initialCompanionStyle} initialStylePairingMode={initialStylePairingMode} initialGenre={initialGenre} />}
         </>
       )}
     </div>

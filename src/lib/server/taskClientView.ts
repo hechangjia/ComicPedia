@@ -51,6 +51,8 @@ export function buildTaskListItem(task: GenerateTask, taskJobs: TaskJobRecord[] 
       title: task.script.title,
       topic: task.script.topic,
       style: task.script.style,
+      companionStyle: task.script.companionStyle,
+      stylePairingMode: task.script.stylePairingMode,
       panels: task.script.panels.map((panel) => ({
         id: panel.id,
         status: panel.status,

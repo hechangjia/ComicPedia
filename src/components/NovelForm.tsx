@@ -1,11 +1,10 @@
 "use client";
 
 import { useState, useCallback, useEffect } from "react";
-import { ChevronDown, ChevronUp } from "lucide-react";
-import type { ComicStyle, NovelGenre, PoetryGenre } from "@/lib/types";
+import type { NovelGenre } from "@/lib/types";
 import { useContentForm } from "@/hooks/useContentForm";
-import { StyleSelector } from "./StyleSelector";
-import { PanelCountSelector } from "./PanelCountSelector";
+import { CreationStyleSettings } from "./CreationStyleSettings";
+import type { CreationFormProps } from "./creationFormProps";
 import { ReferenceImagePanel } from "./ReferenceImagePanel";
 import { ModelSelector } from "./ModelSelector";
 import { CharacterPicker } from "./CharacterPicker";
@@ -58,19 +57,22 @@ const EXAMPLE_NOVELS = [
   },
 ];
 
-export function NovelForm({ initialContent = "", initialStyle, seriesId }: { initialContent?: string; initialStyle?: ComicStyle; seriesId?: string }) {
+export function NovelForm({ initialContent = "", initialStyle, seriesId, initialPanelCount, initialCompanionStyle, initialStylePairingMode, initialGenre }: CreationFormProps) {
   // 小说特有状态
   const [content, setContent] = useState(initialContent);
   const [title, setTitle] = useState("");
   const [author, setAuthor] = useState("");
   const [era, setEra] = useState("");
-  const [genre, setGenre] = useState<NovelGenre>("classic");
+  const [genre, setGenre] = useState<NovelGenre>((initialGenre as NovelGenre) ?? "classic");
 
   const form = useContentForm(
     {
       contentType: "novel",
       seriesId,
       initialStyle,
+      initialPanelCount,
+      initialCompanionStyle,
+      initialStylePairingMode,
       defaultStyle: "manga",
       maxPanelCount: 30,
       emptyInputMessage: "请先输入小说片段，再生成参考图",
@@ -78,7 +80,6 @@ export function NovelForm({ initialContent = "", initialStyle, seriesId }: { ini
     useCallback(() => content, [content]),
   );
   const getDraftInputText = form.getDraftInputText;
-  const [showAdvanced, setShowAdvanced] = useState(false);
 
   // 恢复草稿文本
   useEffect(() => {
@@ -201,16 +202,7 @@ export function NovelForm({ initialContent = "", initialStyle, seriesId }: { ini
           disabled={form.isLoading}
         />
 
-        <StyleSelector value={form.style} onChange={form.setStyle} disabled={form.isLoading} recommendFor={"novel" as PoetryGenre} />
-
-        <PanelCountSelector
-          panelCount={form.panelCount}
-          customPanelCount={form.customPanelCount}
-          onPanelCountChange={form.setPanelCount}
-          onCustomPanelCountChange={form.setCustomPanelCount}
-          disabled={form.isLoading}
-          max={30}
-        />
+        <CreationStyleSettings form={form} contentType="novel" recommendFor={genre} maxPanelCount={30} />
 
         <QualitySelector value={form.quality} onChange={form.setQuality} disabled={form.isLoading} />
 

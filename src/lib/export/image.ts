@@ -40,6 +40,19 @@ export async function downloadSingleImage(imageUrl: string, filename: string): P
 // 合成漫画大图 — 动态文字区高度
 // ============================================================
 
+export interface PngPanelLayout {
+  x: number;
+  width: number;
+  imageHeight: number;
+}
+
+export interface PngRowLayout {
+  panelIndices: number[];
+  height: number;
+  layouts: PngPanelLayout[];
+}
+
+/** Legacy row height helper retained for callers that only need fixed-width estimates. */
 export function computePngRowImageHeights(
   imageSizes: Array<{ width: number; height: number } | null>,
   columns: 1 | 2 | 3,
@@ -58,6 +71,63 @@ export function computePngRowImageHeights(
   });
 }
 
+const MAX_PNG_ROW_IMAGE_HEIGHT = 760;
+const MIN_PNG_PANEL_WIDTH = 160;
+
+/**
+ * Lay out a row at one natural image height. Widths follow each source aspect
+ * ratio, so a portrait and landscape panel share height without blank cells.
+ */
+export function computePngCompactRows(
+  imageSizes: Array<{ width: number; height: number } | null>,
+  columns: 1 | 2 | 3,
+  panelWidth = 512,
+  gap = 20,
+): PngRowLayout[] {
+  const rows: PngRowLayout[] = [];
+  const contentWidth = columns * panelWidth + (columns - 1) * gap;
+  const dimensions = imageSizes.map((image) => image && Number.isFinite(image.width) && Number.isFinite(image.height) && image.width > 0 && image.height > 0 ? image : { width: 1, height: 1 });
+  const ratios = dimensions.map(image => image.width / image.height);
+  const extreme = (ratio: number) => ratio < 1 / 3 || ratio > 3;
+
+  for (let start = 0; start < dimensions.length;) {
+    // Extreme ratios get their own bounded row, preserving the picture without
+    // reducing adjacent ordinary panels to slivers.
+    let count = 1;
+    if (!extreme(ratios[start])) {
+      while (count < columns && start + count < dimensions.length && !extreme(ratios[start + count])) count++;
+    }
+    const rowRatios = ratios.slice(start, start + count);
+    const rowWidth = count * panelWidth;
+    const minimumWidth = Math.min(MIN_PNG_PANEL_WIDTH, panelWidth);
+    const widthAtHeight = (height: number) => rowRatios.reduce((sum, ratio) => sum + Math.max(minimumWidth, height * ratio), 0);
+    let low = 0;
+    let high = Math.min(MAX_PNG_ROW_IMAGE_HEIGHT, rowWidth / rowRatios.reduce((sum, ratio) => sum + ratio, 0));
+    // The minimum text widths may need slightly more room than the natural
+    // image widths. Find a height fitting the row while keeping those columns.
+    if (widthAtHeight(high) > rowWidth) {
+      for (let iteration = 0; iteration < 40; iteration++) {
+        const middle = (low + high) / 2;
+        if (widthAtHeight(middle) <= rowWidth) low = middle;
+        else high = middle;
+      }
+      high = low;
+    }
+    const imageHeight = Math.max(1, high);
+    const widths = rowRatios.map(ratio => Math.max(minimumWidth, imageHeight * ratio));
+    const occupiedWidth = widths.reduce((sum, width) => sum + width, 0) + gap * (count - 1);
+    let x = Math.max(0, (contentWidth - occupiedWidth) / 2);
+    const layouts = widths.map(width => {
+      const layout = { x, width, imageHeight };
+      x += width + gap;
+      return layout;
+    });
+    rows.push({ panelIndices: Array.from({ length: count }, (_, index) => start + index), height: imageHeight, layouts });
+    start += count;
+  }
+  return rows;
+}
+
 /** 合成漫画为单张图片（含说明文字） */
 export async function renderComicCanvas(panels: ComicPanel[], title: string, options: ExportOptions = defaultExportOptions("png")): Promise<HTMLCanvasElement> {
   const plan = buildExportPlan(panels, { ...options, format: "png" });
@@ -65,7 +135,6 @@ export async function renderComicCanvas(panels: ComicPanel[], title: string, opt
   if (validPanels.length === 0) throw new Error("没有可用的图片");
 
   const cols = options.png.columns;
-  const rows = Math.ceil(validPanels.length / cols);
   const panelSize = 512;
   const padding = 20;
   const titleHeight = 60;
@@ -79,31 +148,35 @@ export async function renderComicCanvas(panels: ComicPanel[], title: string, opt
     try { return await loadImage(panel.imageUrl); }
     catch (e) { throw new Error(`图片读取失败：${e instanceof Error ? e.message : "请检查图片"}`); }
   }));
-  const rowImageHeights = computePngRowImageHeights(
-    loadedImages.map((img) => img ? { width: img.width, height: img.height } : null),
-    cols,
-    panelSize,
-  );
+  const compactRows = computePngCompactRows(loadedImages.map((img) => img ? { width: img.width, height: img.height } : null), cols, panelSize, padding);
+  const rowImageHeights = compactRows.map((row) => row.height);
+  const rows = compactRows.length;
+  const panelLayouts: PngPanelLayout[] = [];
+  const panelRows: number[] = [];
+  compactRows.forEach((row, rowIndex) => row.panelIndices.forEach((panelIndex, position) => {
+    panelLayouts[panelIndex] = row.layouts[position];
+    panelRows[panelIndex] = rowIndex;
+  }));
 
   const tempCanvas = document.createElement("canvas");
   const tempCtx = tempCanvas.getContext("2d")!;
   tempCtx.font = `bold ${fontSize}px 'Microsoft YaHei', 'PingFang SC', sans-serif`;
-  const textHeights = validPanels.map((panel) => {
+  const textHeights = validPanels.map((panel, index) => {
     const text = [panel.dialogue, panel.scene !== panel.dialogue ? panel.scene : ""].filter(Boolean).join(" — ");
     if (!text) return textPaddingY * 2;
-    const lines = measureTextLines(tempCtx, text, panelSize - 10);
+    const lines = measureTextLines(tempCtx, text, panelLayouts[index].width - 10);
     return lines * lineHeight + textPaddingY * 2;
   });
   const rowTextHeights: number[] = [];
   for (let r = 0; r < rows; r++) {
     let maxH = 0;
-    for (let c = 0; c < cols; c++) maxH = Math.max(maxH, textHeights[r * cols + c] ?? 0);
+    for (const index of compactRows[r].panelIndices) maxH = Math.max(maxH, textHeights[index] ?? 0);
     rowTextHeights.push(maxH);
   }
 
   const canvasWidth = cols * panelSize + (cols + 1) * padding;
-  const canvasHeight = rowImageHeights.reduce((sum, h, i) => sum + h + rowTextHeights[i], 0)
-    + (rows + 1) * padding + titleHeight;
+  const canvasHeight = Math.ceil(rowImageHeights.reduce((sum, h, i) => sum + h + rowTextHeights[i], 0)
+    + (rows + 1) * padding + titleHeight);
 
   checkedCanvasSize(canvasWidth * options.png.scale, canvasHeight * options.png.scale);
   const canvas = document.createElement("canvas");
@@ -130,12 +203,12 @@ export async function renderComicCanvas(panels: ComicPanel[], title: string, opt
     try {
       const img = loadedImages[i];
       if (!img) continue;
-      const col = i % cols;
-      const row = Math.floor(i / cols);
-      const x = padding + col * (panelSize + padding);
+      const row = panelRows[i];
+      const compactLayout = panelLayouts[i];
+      const x = padding + compactLayout.x;
 
       // 在每行第一列时更新 accumulatedY（跳过第 0 行）
-      if (col === 0 && row > 0) {
+      if (compactRows[row].panelIndices[0] === i && row > 0) {
         accumulatedY += rowImageHeights[row - 1] + rowTextHeights[row - 1] + padding;
       }
       const panelY = accumulatedY;
@@ -143,23 +216,24 @@ export async function renderComicCanvas(panels: ComicPanel[], title: string, opt
       // 绘制边框
       ctx.strokeStyle = "#e0e0e0";
       ctx.lineWidth = 2;
-      const imageHeight = rowImageHeights[row];
-      ctx.strokeRect(x - 1, panelY - 1, panelSize + 2, imageHeight + 2);
+      const imageHeight = compactLayout.imageHeight;
+      const imageWidth = compactLayout.width;
+      ctx.strokeRect(x - 1, panelY - 1, imageWidth + 2, imageHeight + 2);
 
       // 绘制图片
-      const scale = Math.min(panelSize / img.width, imageHeight / img.height);
+      const scale = Math.min(imageWidth / img.width, imageHeight / img.height);
       const width = img.width * scale, height = img.height * scale;
-      ctx.drawImage(img, x + (panelSize - width) / 2, panelY + (imageHeight - height) / 2, width, height);
+      ctx.drawImage(img, x + (imageWidth - width) / 2, panelY + (imageHeight - height) / 2, width, height);
 
       // 绘制面板编号
       ctx.fillStyle = "rgba(0, 0, 0, 0.6)";
       ctx.beginPath();
-      ctx.arc(x + 20, panelY + 20, 14, 0, Math.PI * 2);
+      ctx.arc(x + Math.min(20, imageWidth / 2), panelY + 20, 14, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = "#ffffff";
       ctx.font = "bold 14px sans-serif";
       ctx.textAlign = "center";
-      ctx.fillText(String(plan.entries[i].number), x + 20, panelY + 25);
+      ctx.fillText(String(plan.entries[i].number), x + Math.min(20, imageWidth / 2), panelY + 25);
 
       // 图片下方完整对话文字
       if ([panel.dialogue, panel.scene !== panel.dialogue ? panel.scene : ""].filter(Boolean).join(" — ")) {
@@ -167,7 +241,7 @@ export async function renderComicCanvas(panels: ComicPanel[], title: string, opt
         ctx.textAlign = "left";
         ctx.fillStyle = "#333333";
         ctx.font = `bold ${fontSize}px 'Microsoft YaHei', 'PingFang SC', sans-serif`;
-        wrapText(ctx, [panel.dialogue, panel.scene !== panel.dialogue ? panel.scene : ""].filter(Boolean).join(" — "), x + 5, textY + 5, panelSize - 10, lineHeight);
+        wrapText(ctx, [panel.dialogue, panel.scene !== panel.dialogue ? panel.scene : ""].filter(Boolean).join(" — "), x + 5, textY + 5, imageWidth - 10, lineHeight);
       }
     } catch (e) {
       throw new Error(`第 ${plan.entries[i].number} 格图片读取失败：${e instanceof Error ? e.message : "请检查图片"}`);

@@ -3,8 +3,8 @@
 import { useState, useCallback, useRef, useEffect } from "react";
 import { ChevronDown, ChevronUp } from "lucide-react";
 import { useContentForm } from "@/hooks/useContentForm";
-import { StyleSelector } from "./StyleSelector";
-import { PanelCountSelector } from "./PanelCountSelector";
+import { CreationStyleSettings } from "./CreationStyleSettings";
+import type { CreationFormProps } from "./creationFormProps";
 import { ReferenceImagePanel } from "./ReferenceImagePanel";
 import { ModelSelector } from "./ModelSelector";
 import { CharacterPicker } from "./CharacterPicker";
@@ -23,7 +23,7 @@ const MathText = dynamic(() =>
 );
 import { summarizeWikipediaContent } from "@/lib/llm";
 import { getStoredRequestConfigs } from "@/hooks/useAPIConfig";
-import type { ComicStyle, WikipediaContent } from "@/lib/types";
+import type { WikipediaContent } from "@/lib/types";
 
 interface SearchResult {
   title: string;
@@ -46,7 +46,7 @@ const EXAMPLE_TOPICS = [
   "人工智能",
 ];
 
-export function WikipediaForm({ initialTopic = "", initialStyle, seriesId }: { initialTopic?: string; initialStyle?: ComicStyle; seriesId?: string }) {
+export function WikipediaForm({ initialTopic = "", initialStyle, seriesId, initialPanelCount, initialCompanionStyle, initialStylePairingMode }: CreationFormProps) {
   const [searchQuery, setSearchQuery] = useState(initialTopic);
   const [lang, setLang] = useState("zh");
   const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
@@ -71,6 +71,9 @@ export function WikipediaForm({ initialTopic = "", initialStyle, seriesId }: { i
       contentType: "wikipedia",
       seriesId,
       initialStyle,
+      initialPanelCount,
+      initialCompanionStyle,
+      initialStylePairingMode,
       defaultStyle: "flat",
       showGuideCharacterToggle: true,
       defaultAllowGuideCharacter: false,
@@ -460,7 +463,7 @@ export function WikipediaForm({ initialTopic = "", initialStyle, seriesId }: { i
               disabled={form.isLoading}
             />
 
-            <StyleSelector value={form.style} onChange={form.setStyle} disabled={form.isLoading} />
+            <CreationStyleSettings form={form} contentType="wikipedia" />
 
             <QualitySelector value={form.quality} onChange={form.setQuality} disabled={form.isLoading} />
 
@@ -487,14 +490,6 @@ export function WikipediaForm({ initialTopic = "", initialStyle, seriesId }: { i
                   <AdvancedGenerationSettings
                     value={form.effectivePreset}
                     onChange={(patch) => form.setAdvancedSettings((previous) => ({ ...previous, ...patch }))}
-                    disabled={form.isLoading}
-                  />
-
-                  <PanelCountSelector
-                    panelCount={form.panelCount}
-                    customPanelCount={form.customPanelCount}
-                    onPanelCountChange={form.setPanelCount}
-                    onCustomPanelCountChange={form.setCustomPanelCount}
                     disabled={form.isLoading}
                   />
 

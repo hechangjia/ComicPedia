@@ -1,3 +1,5 @@
+import { resolvePanelStyle } from "@/lib/config/stylePairing";
+import { buildEnhancedPrompt } from "../promptEnhancer";
 import { GenerateTask, PartialImageGenConfig, PartialLLMConfig } from "@/lib/types";
 import { getImageAdapter } from "@/lib/imageGen";
 import { evaluateVisualQuality } from "@/lib/vlmScorer";
@@ -99,7 +101,7 @@ export async function runAutomaticVisualRetryCycle(
 
   for (const { panelScore, panel, patch, refinedPrompt } of retryCandidates) {
     const originalPrompt = panel.imagePrompt;
-    if (panel.imageUrl?.startsWith("data:image")) {
+    if (panel.imageUrl) {
       pushImageVersion(panel, panel.imageUrl);
     }
     panel.imagePrompt = refinedPrompt;
@@ -129,8 +131,11 @@ export async function runAutomaticVisualRetryCycle(
         ? freshTask.script.seed + panelScore.panelIndex + 1000
         : undefined;
 
+      const pairing = resolvePanelStyle(freshTask.script, panelScore.panelIndex);
+      const prompt = buildEnhancedPrompt(refinedPrompt, panelScore.panelIndex, freshTask.script.characterDescription,
+        pairing.activeStyle, freshTask.script.panels.length, freshTask.narrativeOutline?.panels[panelScore.panelIndex]?.suggestedComposition, pairing.accent);
       const imageUrl = await withRetry(
-        () => adapter.generate(refinedPrompt, panel.styleOverride ?? freshTask.script!.style, panelSeed),
+        () => adapter.generate(prompt, pairing.activeStyle, panelSeed),
         { maxRetries: 1, baseDelay: 1000 },
       );
 

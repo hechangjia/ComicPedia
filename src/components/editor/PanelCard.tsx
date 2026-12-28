@@ -3,6 +3,7 @@
 import { useState, useRef, useEffect, useCallback } from "react";
 import type { ComicPanel, ComicStyle } from "@/lib/types";
 import { MoreVertical, X } from "lucide-react";
+import { STYLE_META } from "@/lib/config/styles";
 
 
 
@@ -176,7 +177,7 @@ export function PanelCard({
 
       {/* Style override */}
       <label className="block space-y-1">
-        <span className="text-xs font-medium text-muted-foreground">风格覆盖</span>
+        <span className="text-xs font-medium text-muted-foreground">单格风格覆盖</span>
         <select
           value={panel.styleOverride ?? ""}
           onChange={(e) =>
@@ -186,9 +187,9 @@ export function PanelCard({
           }
           className="w-full px-3 py-2 text-sm border rounded-lg bg-background focus:outline-none focus:ring-2 focus:ring-primary/50"
         >
-          <option value="">使用全局风格 ({globalStyle})</option>
+          <option value="">继承全局风格（{STYLE_META[globalStyle]?.label ?? globalStyle}）</option>
           {STYLE_OPTIONS.map((s) => (
-            <option key={s} value={s}>{s}</option>
+            <option key={s} value={s}>{STYLE_META[s]?.label ?? s}</option>
           ))}
         </select>
       </label>

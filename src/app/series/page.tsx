@@ -4,8 +4,10 @@ import { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 import { getAllSeries, saveSeries, deleteSeries, getAllComics } from "@/lib/client/db";
 import { Series, createSeries } from "@/lib/series";
-import type { GenerateTask, ComicStyle, ContentType } from "@/lib/types";
+import type { GenerateTask, ComicStyle, ContentType, StylePairingMode } from "@/lib/types";
 import { STYLE_META } from "@/lib/config/styles";
+import { StyleSelector } from "@/components/StyleSelector";
+import { formatStyleSelection, swapPrimaryCompanion, validateStyleSelection } from "@/lib/config/styleSelection";
 import { Layers, Plus } from "lucide-react";
 
 
@@ -22,6 +24,8 @@ export default function SeriesPage() {
   const [newTitle, setNewTitle] = useState("");
   const [newDesc, setNewDesc] = useState("");
   const [newStyle, setNewStyle] = useState<ComicStyle>("flat");
+  const [newCompanionStyle, setNewCompanionStyle] = useState<ComicStyle>();
+  const [newPairingMode, setNewPairingMode] = useState<StylePairingMode>("single");
   const [newContentType, setNewContentType] = useState<ContentType>("science");
 
   const loadData = useCallback(async () => {
@@ -52,14 +56,23 @@ export default function SeriesPage() {
 
   const handleCreate = async () => {
     if (isSaving || !newTitle.trim()) return;
+    const selectionError = validateStyleSelection({ style: newStyle, companionStyle: newCompanionStyle, stylePairingMode: newPairingMode });
+    if (selectionError) {
+      setActionError(selectionError);
+      return;
+    }
     setActionError(null);
     setIsSaving(true);
     try {
-      const series = createSeries(newTitle.trim(), newContentType, newStyle, newDesc.trim());
+      const series = createSeries(newTitle.trim(), newContentType, newStyle, newDesc.trim(), newCompanionStyle, newPairingMode);
       await saveSeries(series);
       setShowCreate(false);
       setNewTitle("");
       setNewDesc("");
+      setNewStyle("flat");
+      setNewCompanionStyle(undefined);
+      setNewPairingMode("single");
+      setNewContentType("science");
       await loadData();
     } catch (err) {
       console.error("Failed to save series:", err);
@@ -137,8 +150,9 @@ export default function SeriesPage() {
           <h3 className="text-sm font-medium">新建连载系列</h3>
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
-              <label className="text-xs text-muted-foreground">系列标题</label>
+              <label htmlFor="series-title" className="text-xs text-muted-foreground">系列标题</label>
               <input
+                id="series-title"
                 type="text"
                 value={newTitle}
                 onChange={(e) => setNewTitle(e.target.value)}
@@ -147,8 +161,9 @@ export default function SeriesPage() {
               />
             </div>
             <div>
-              <label className="text-xs text-muted-foreground">描述</label>
+              <label htmlFor="series-description" className="text-xs text-muted-foreground">描述</label>
               <input
+                id="series-description"
                 type="text"
                 value={newDesc}
                 onChange={(e) => setNewDesc(e.target.value)}
@@ -157,8 +172,9 @@ export default function SeriesPage() {
               />
             </div>
             <div>
-              <label className="text-xs text-muted-foreground">内容类型</label>
+              <label htmlFor="series-content-type" className="text-xs text-muted-foreground">内容类型</label>
               <select
+                id="series-content-type"
                 value={newContentType}
                 onChange={(e) => setNewContentType(e.target.value as ContentType)}
                 className="w-full px-3 py-2 text-sm border rounded-lg min-h-[44px] bg-background"
@@ -170,19 +186,24 @@ export default function SeriesPage() {
                 <option value="xiaohongshu">小红书图文</option>
               </select>
             </div>
-            <div>
-              <label className="text-xs text-muted-foreground">画面风格</label>
-              <select
-                value={newStyle}
-                onChange={(e) => setNewStyle(e.target.value as ComicStyle)}
-                className="w-full px-3 py-2 text-sm border rounded-lg min-h-[44px] bg-background"
-              >
-                {Object.entries(STYLE_META).map(([key, meta]) => (
-                  <option key={key} value={key}>{meta.label}</option>
-                ))}
-              </select>
-            </div>
+
           </div>
+          <StyleSelector
+            value={newStyle}
+            onChange={(style) => {
+              const selection = swapPrimaryCompanion({
+                style: newStyle, companionStyle: newCompanionStyle, stylePairingMode: newPairingMode,
+              }, style);
+              setNewStyle(selection.style);
+              setNewCompanionStyle(selection.companionStyle);
+            }}
+            companionStyle={newCompanionStyle}
+            onCompanionChange={setNewCompanionStyle}
+            pairingMode={newPairingMode}
+            onPairingModeChange={setNewPairingMode}
+            contentType={newContentType}
+            disabled={isSaving}
+          />
           <div className="flex gap-2 justify-end">
             <button
               onClick={() => setShowCreate(false)}
@@ -244,7 +265,7 @@ export default function SeriesPage() {
                       )}
                       <div className="flex flex-wrap gap-1.5 mt-2">
                         <span className="text-[10px] px-1.5 py-0.5 rounded bg-muted text-muted-foreground">
-                          {STYLE_META[series.style]?.label || series.style}
+                          {formatStyleSelection(series)}
                         </span>
                         <span className="text-[10px] px-1.5 py-0.5 rounded bg-muted text-muted-foreground">
                           {validEpisodes.length} 集

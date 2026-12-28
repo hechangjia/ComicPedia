@@ -1,3 +1,4 @@
+import { resolvePanelStyle } from "@/lib/config/stylePairing";
 import { ComicScript, PartialImageGenConfig, ReferenceImageEntry, ZImageExtraBody } from "@/lib/types";
 import { getImageAdapter } from "@/lib/imageGen";
 import { urlToBase64 } from "@/lib/utils";
@@ -145,7 +146,7 @@ export async function regenerateRefImage(
 
   try {
     const adapter = getImageAdapter(imageConfig);
-    const imageUrl = await adapter.generate(usePrompt, task.script.style);
+    const imageUrl = await adapter.generate(usePrompt, resolvePanelStyle(task.script, 0).activeStyle);
     const base64 = await urlToBase64(imageUrl);
 
     entry.imageUrl = base64;
@@ -212,7 +213,7 @@ export async function img2imgGenerate(
     };
 
     const adapter = getImageAdapter(mergedConfig);
-    const imageUrl = await adapter.generate(prompt, task.script.style);
+    const imageUrl = await adapter.generate(prompt, resolvePanelStyle(task.script, 0).activeStyle);
     const base64 = await urlToBase64(imageUrl);
 
     entry.imageUrl = base64;

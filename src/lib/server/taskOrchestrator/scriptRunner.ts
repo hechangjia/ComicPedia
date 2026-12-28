@@ -6,6 +6,7 @@ import {
   getAllRelations,
   getCharacterById,
   getConfig,
+  getTaskById,
   getEpisodeArcSnapshots,
   getSeriesById,
 } from "@/lib/server/db";
@@ -13,6 +14,7 @@ import { runAccuracyResearch } from "@/lib/accuracy/research";
 import { repairAccuracyIssues } from "@/lib/accuracy/repair";
 import { reviewPanelClaims } from "@/lib/accuracy/claimReview";
 import { buildCharacterContext, inferAppearingCharacters } from "@/lib/characterContext";
+import { mergeSeriesRecap, resolveSeriesContinuity } from "@/lib/seriesContinuity";
 import { QUALITY_PRESETS } from "@/lib/config/quality";
 import { generateNarrativeOutline } from "@/lib/director";
 import { stripDisallowedGuideCharacterFromScript } from "@/lib/guideCharacterPolicy";
@@ -236,40 +238,41 @@ function loadCharacters(request: GenerateRequest): Character[] {
   return characters;
 }
 
-function buildSeriesContext(
-  taskId: string,
-  request: GenerateRequest,
-  characters: Character[],
-): { episodeNumber: number; seriesTitle: string; previousRecap?: string } | undefined {
-  if (!request.seriesId) {
-    return undefined;
-  }
-
+async function buildSeriesContext(taskId: string, request: GenerateRequest, characters: Character[] = []) {
+  if (!request.seriesId) return undefined;
   try {
     const series = getSeriesById(request.seriesId);
-    if (!series) {
-      return undefined;
+    if (!series) return undefined;
+    const context = await resolveSeriesContinuity(series, taskId, getTaskById);
+    if (characters.length > 0) {
+      const currentIndex = series.episodes.findIndex((episode) => episode.taskId === taskId);
+      const priorIds = (currentIndex < 0 ? series.episodes : series.episodes.slice(0, currentIndex))
+        .filter((episode) => episode.status === "completed")
+        .map((episode) => episode.taskId);
+      const snapshots = getEpisodeArcSnapshots(priorIds, characters.map((character) => character.name));
+      const arcRecap = snapshots.map((snapshot) => `Episode ${snapshot.episodeNumber} "${snapshot.title}": ${snapshot.characterSummary}`).join("\n");
+      if (arcRecap) {
+        // Keep the latest episode ending intact when character snapshots are long.
+        const ending = context.previousRecap;
+        context.previousRecap = mergeSeriesRecap(arcRecap, ending);
+      }
     }
-
-    const episodeIndex = series.episodes.findIndex((episode) => episode.taskId === taskId);
-    const previousEpisodes = episodeIndex < 0 ? series.episodes : series.episodes.slice(0, episodeIndex);
-    const snapshots = characters.length === 0 ? [] : getEpisodeArcSnapshots(
-      previousEpisodes.map((episode) => episode.taskId),
-      characters.map((character) => character.name),
-    );
-    const recap = snapshots
-      .map((snapshot) => `Episode ${snapshot.episodeNumber} "${snapshot.title}": ${snapshot.characterSummary}`)
-      .join("\n");
-
-    return {
-      episodeNumber: series.episodes[episodeIndex]?.episodeNumber ?? series.episodes.length + 1,
-      seriesTitle: series.title,
-      previousRecap: recap || undefined,
-    };
+    return context;
   } catch (error) {
     console.warn("[TaskScriptRunner] Failed to load series context, continuing without it:", error);
     return undefined;
   }
+}
+
+function applyRequestedScriptSettings(
+  script: ComicScript,
+  request: GenerateRequest,
+  seriesContext: { seed?: number } | undefined,
+): void {
+  script.style = request.style;
+  script.companionStyle = request.companionStyle;
+  script.stylePairingMode = request.stylePairingMode;
+  if (seriesContext?.seed !== undefined) script.seed = seriesContext.seed;
 }
 
 async function runScriptPhase(
@@ -302,16 +305,24 @@ async function runScriptPhase(
     }
   }
 
-  const seriesContext = buildSeriesContext(task.id, request, characters);
+  const seriesContext = await buildSeriesContext(task.id, request, characters);
   const characterContext = buildCharacterContext(characters, relations, seriesContext);
   const topicWithCharacters = characterContext.text
     ? `${finalTopic}\n\n${characterContext.text}`
     : finalTopic;
 
+  let lastStreamPersistAt = 0;
+  let streamPersisted = false;
   const onChunk: StreamChunkCallback = (_chunk, accumulated) => {
     assertCurrentRun(task, runId);
     task.streamText = accumulated;
     task.progress = Math.min(25, 10 + Math.floor(accumulated.length / 80));
+    const now = Date.now();
+    if (!streamPersisted || now - lastStreamPersistAt >= 250) {
+      streamPersisted = true;
+      lastStreamPersistAt = now;
+      persistTask(task, runId);
+    }
   };
 
   let script: ComicScript;
@@ -332,10 +343,15 @@ async function runScriptPhase(
       request.allowGuideCharacter,
       task.narrativeOutline,
       task.factPack,
+      request.companionStyle,
+      request.stylePairingMode,
     );
   } catch (error) {
     assertCurrentRun(task, runId);
     console.warn("[TaskScriptRunner] Stream generation failed, falling back to non-stream:", error);
+    task.streamText = undefined;
+    task.progress = Math.max(task.progress, 12);
+    persistTask(task, runId);
     script = await generateScript(
       topicWithCharacters,
       request.style,
@@ -350,6 +366,8 @@ async function runScriptPhase(
       request.allowGuideCharacter,
       task.narrativeOutline,
       task.factPack,
+      request.companionStyle,
+      request.stylePairingMode,
     );
   }
 
@@ -380,9 +398,10 @@ async function runScriptPhase(
     }
   }
 
+  applyRequestedScriptSettings(script, request, seriesContext);
   task.script = script;
-  task.progress = 30;
-
+  task.progress = 26;
+  persistTask(task, runId);
   traceStart(task, "validate");
   let validation = validateScript(script, {
     contentType: request.contentType,
@@ -395,10 +414,14 @@ async function runScriptPhase(
 
   if (actionableWarnings.length > 0) {
     traceStart(task, "repair");
+    task.progress = 27;
+    persistTask(task, runId);
     let repairRounds = 0;
     let currentWarnings = actionableWarnings;
     while (currentWarnings.length > 0 && repairRounds < 2) {
       repairRounds += 1;
+      task.progress = Math.min(28, 27 + repairRounds);
+      persistTask(task, runId);
       try {
         const repaired = await repairScript(script, currentWarnings, request.llmConfig, {
           contentType: request.contentType,
@@ -432,11 +455,14 @@ async function runScriptPhase(
     traceSkip(task, "repair");
   }
 
+  applyRequestedScriptSettings(script, request, seriesContext);
   task.script = script;
   task.scriptValidation = validation;
   applyCanonicalCharacterDesc(script);
 
   if (task.factPack && (request.contentType === "science" || request.contentType === "wikipedia")) {
+    task.progress = 29;
+    persistTask(task, runId);
     traceStart(task, "accuracy");
     let accuracyReview = reviewPanelClaims(script, task.factPack);
     let accuracyRepairRounds = 0;
@@ -448,6 +474,7 @@ async function runScriptPhase(
         break;
       }
       script = repaired;
+      applyRequestedScriptSettings(script, request, seriesContext);
       task.script = script;
       accuracyReview = reviewPanelClaims(script, task.factPack);
     }
@@ -456,7 +483,9 @@ async function runScriptPhase(
 
     if (accuracyReview.status === "blocked") {
       traceEnd(task, "accuracy", "高风险事实冲突，脚本未通过准确性校验");
+      applyRequestedScriptSettings(script, request, seriesContext);
       task.script = script;
+      task.streamText = undefined;
       task.status = "failed";
       task.error = "高风险事实冲突，脚本未通过准确性校验";
       task.accuracyErrorSummary = {
@@ -475,7 +504,10 @@ async function runScriptPhase(
     traceSkip(task, "accuracy");
   }
 
+  applyRequestedScriptSettings(script, request, seriesContext);
   task.script = script;
+  task.progress = 30;
+  task.streamText = undefined;
   task.status = "script_ready";
   task.error = undefined;
   persistTask(task, runId);

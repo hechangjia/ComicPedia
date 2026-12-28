@@ -26,6 +26,7 @@ import { CompletedActions } from "@/components/result/CompletedActions";
 import { ScriptEditor } from "@/components/editor/ScriptEditor";
 import { resolveResultViewMode, getResultContentSurface, type ResultViewMode } from "@/app/result/viewMode";
 import { Settings, Sparkles } from "lucide-react";
+import { StyleSwitcher } from "@/components/result/StyleSwitcher";
 
 const QuizPanel = dynamic(() =>
   import("@/components/result/QuizPanel").then((m) => ({ default: m.QuizPanel }))
@@ -304,6 +305,19 @@ export function CompletedView({
           },
         ]} />
         </SectionErrorBoundary>
+      )}
+
+      {!isSimpleMode && (
+        <div className="mb-4">
+          <StyleSwitcher
+            currentStyle={task.script.style}
+            companionStyle={task.script.companionStyle}
+            pairingMode={task.script.stylePairingMode}
+            panelCount={task.script.panels.length}
+            generatingAll={actions.generatingAll}
+            onChangeStyle={actions.handleChangeStyle}
+          />
+        </div>
       )}
 
       {/* 主内容区 */}

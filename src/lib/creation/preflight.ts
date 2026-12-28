@@ -1,6 +1,7 @@
-import type { GenerationPresetSnapshot, UserAPIConfigV2, UserLLMConfig, UserImageConfig } from "@/lib/types";
+import type { ComicStyle, GenerationPresetSnapshot, StylePairingMode, UserAPIConfigV2, UserLLMConfig, UserImageConfig } from "@/lib/types";
 import type { ConfigSyncStatus } from "@/lib/config/configStore";
 import { modelEndpoint } from "@/lib/providers/endpoints";
+import { formatStyleSelection, validateStyleSelection } from "@/lib/config/styleSelection";
 
 export interface CreationPreflightInput {
   config: UserAPIConfigV2;
@@ -11,6 +12,9 @@ export interface CreationPreflightInput {
   panelCount: number | null;
   customPanelCount: string;
   maxPanelCount: number;
+  style?: ComicStyle;
+  companionStyle?: ComicStyle;
+  stylePairingMode?: StylePairingMode;
 }
 export interface ModelSummary { id: string; name: string; model: string }
 export interface CreationPreflight {
@@ -22,6 +26,7 @@ export interface CreationPreflight {
   pauseAfterScript: boolean;
   lightCheckEnabled: boolean;
   submitLabel: string;
+  styleSummary: string;
 }
 const summary = (model?: UserLLMConfig | UserImageConfig): ModelSummary | undefined => model ? { id: model.id, name: model.name, model: model.model } : undefined;
 function validAddress(url: string): boolean { try { modelEndpoint(url, "models"); return true; } catch { return false; } }
@@ -36,6 +41,15 @@ export function buildCreationPreflight(input: CreationPreflightInput): CreationP
   const vision = config.vlmConfigs?.find(model => model.id === config.activeVLMId);
   const errors: string[] = [];
   const warnings: string[] = [];
+  const selectedStyle = input.style ?? preset.style;
+  if (selectedStyle !== undefined) {
+    const styleError = validateStyleSelection({
+      style: selectedStyle,
+      companionStyle: input.companionStyle ?? preset.companionStyle,
+      stylePairingMode: input.stylePairingMode ?? preset.stylePairingMode,
+    });
+    if (styleError) errors.push(styleError);
+  }
   const syncMessages = {
     loading: "正在读取服务器配置，请稍候。",
     saving: "模型配置尚在保存，请等待服务器确认。",
@@ -59,6 +73,12 @@ export function buildCreationPreflight(input: CreationPreflightInput): CreationP
   const lightCheckEnabled = preset.lightCheckMode !== "off";
   if (lightCheckEnabled && !vision && llm) warnings.push("未单独配置 VLM，将尝试使用分镜模型看图；需在设置中验证其视觉能力。");
   warnings.push("模型选择和字段完整不代表能力已验证；实际调用可能产生服务费用。");
+  const style = input.style ?? preset.style;
+  const companionStyle = input.companionStyle ?? preset.companionStyle;
+  const stylePairingMode = input.stylePairingMode ?? preset.stylePairingMode;
+  const styleSummary = style
+    ? formatStyleSelection({ style, companionStyle, stylePairingMode })
+    : "未选择";
   return { canSubmit: errors.length === 0, errors, warnings, roles: { llm: summary(llm), image: summary(image), review: lightCheckEnabled ? summary(vision ?? llm) : undefined },
-    panelCount, pauseAfterScript, lightCheckEnabled, submitLabel: pauseAfterScript ? "生成分镜，先审核" : "生成分镜并自动出图" };
+    panelCount, pauseAfterScript, lightCheckEnabled, styleSummary, submitLabel: pauseAfterScript ? "生成分镜，先审核" : "生成分镜并自动出图" };
 }

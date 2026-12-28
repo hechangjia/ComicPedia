@@ -1,4 +1,4 @@
-import { CharacterArc, CharacterPersonality, ComicStyle, ContentType } from "./types";
+import { CharacterArc, CharacterPersonality, ComicStyle, ContentType, StylePairingMode } from "./types";
 
 // ============================================================
 // 连载模式数据模型
@@ -16,6 +16,8 @@ export interface Series {
   contentType: ContentType;
   /** 画面风格（系列级统一） */
   style: ComicStyle;
+  companionStyle?: ComicStyle;
+  stylePairingMode?: StylePairingMode;
   /** 角色描述（跨集保持一致） */
   characterDescription?: string;
   /** 角色 ID 列表（跨集复用） */
@@ -48,6 +50,8 @@ export function createSeries(
   contentType: ContentType,
   style: ComicStyle,
   description: string = "",
+  companionStyle?: ComicStyle,
+  stylePairingMode: StylePairingMode = companionStyle ? "supporting" : "single",
 ): Series {
   const now = new Date().toISOString();
   return {
@@ -56,6 +60,8 @@ export function createSeries(
     description,
     contentType,
     style,
+    companionStyle: stylePairingMode === "single" ? undefined : companionStyle,
+    stylePairingMode,
     seed: Math.floor(Math.random() * 2147483647),
     episodes: [],
     createdAt: now,

@@ -10,6 +10,7 @@ import {
   mutateTaskQueueState,
   updateTaskForScriptRun,
   upsertSeries,
+  upsertTask,
 } from "@/lib/server/db";
 import type { ServerScriptReplayPayload } from "@/lib/server/taskOrchestrator/replay";
 import { createSeries } from "@/lib/series";
@@ -80,6 +81,21 @@ describe("durable series episode association", () => {
     ]);
   });
 
+  it("syncs a completed episode through a generic task upsert", () => {
+    const series = createSeries("Physics", "science", "flat");
+    upsertSeries(series);
+    const task = newTask();
+    expect(createTaskInSeries(task, series.id, "Motion")).toBe(true);
+    upsertTask({
+      ...task,
+      status: "completed",
+      progress: 100,
+      generationConfig: { seriesId: series.id },
+      script: { title: "Motion complete", topic: "Motion", style: "flat", panels: [{ id: 1, scene: "end", dialogue: "", imagePrompt: "", status: "completed" }] },
+    });
+    expect(getSeriesById(series.id)?.episodes[0]).toMatchObject({ title: "Motion complete", status: "completed" });
+  });
+
   it("recreates a deleted task when its reserved episode is replayed", () => {
     const series = createSeries("Physics", "science", "flat");
     upsertSeries(series);
@@ -99,5 +115,19 @@ describe("durable series episode association", () => {
     const task = newTask();
     expect(createTaskInSeries(task, "missing-series", "Topic")).toBe(false);
     expect(getTaskById(task.id)).toBeNull();
+  });
+});
+
+describe("series style pairing persistence", () => {
+  it("round-trips companion style and pairing mode through SQLite", () => {
+    const series = createSeries("中华上下五千年", "novel", "inkwash", "历史主线", "lianhuanhua", "supporting");
+    upsertSeries(series);
+    expect(getSeriesById(series.id)).toMatchObject({
+      contentType: "novel",
+      seed: series.seed,
+      style: "inkwash",
+      companionStyle: "lianhuanhua",
+      stylePairingMode: "supporting",
+    });
   });
 });
