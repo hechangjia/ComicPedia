@@ -516,6 +516,12 @@ ComicPedia supports **18 distinct art styles**, each with tailored prompt modifi
 | `pixel` | Retro pixel art | Tech, Gaming |
 | `infographic` | Data visualization style | Science, Education |
 | `banana` | Playful illustrated style | Social, Casual |
+| `lianhuanhua` | Chinese picture-story art | History, Traditional narrative |
+| `gongbi` | Gongbi fine-line painting | Classical, Portraits |
+| `woodcut` | Woodcut printmaking | History, Dramatic narrative |
+| `paperCut` | Chinese paper-cut art | Folklore, Festivals |
+| `noir` | Film noir | Mystery, Detective stories |
+| `storybook` | Warm storybook illustration | Fairy tales, Family |
 
 ---
 
