@@ -34,6 +34,18 @@ describe("/api/series/[id] routes", () => {
     await expect(response.json()).resolves.toEqual({ error: "连载不存在" });
   });
 
+  it("converts local cover references in series details", async () => {
+    getSeriesByIdMock.mockReturnValue({ id: "series-1", title: "Thunder", coverUrl: "file://cover-key", episodes: [] });
+
+    const { GET } = await import("@/app/api/series/[id]/route");
+    const response = await GET(
+      new NextRequest("http://localhost:3000/api/series/series-1"),
+      { params: Promise.resolve({ id: "series-1" }) },
+    );
+
+    await expect(response.json()).resolves.toEqual({ id: "series-1", title: "Thunder", coverUrl: "/api/images/cover-key", episodes: [] });
+  });
+
   it("rejects updates when series.id does not match the route", async () => {
     const { PUT } = await import("@/app/api/series/[id]/route");
     const request = new NextRequest("http://localhost:3000/api/series/series-1", {

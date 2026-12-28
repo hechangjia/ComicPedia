@@ -32,6 +32,15 @@ function validateNested(table: ArtworkTable, row: Row) {
   if (Array.isArray(row.reference_entries) && row.reference_entries.some(entry => !object(entry) || typeof entry.imageUrl !== "string" || !Array.isArray(entry.versions))) invalid();
   if (Array.isArray(row.episodes) && row.episodes.some(episode => !object(episode) || typeof episode.taskId !== "string" || typeof episode.title !== "string" || !Number.isSafeInteger(episode.episodeNumber) || !["draft", "completed"].includes(String(episode.status)))) invalid();
 }
+// Version 2 archives created before style pairing have the same format but
+// lack these three nullable columns. Fill only those fields, including on
+// replacement, so older series cannot inherit a different edition's pairing.
+function artworkRow(table: ArtworkTable, row: Row): Row {
+  return table === "series"
+    ? { companion_style: null, style_pairing_mode: null, seed: null, ...row }
+    : { ...row };
+}
+
 const quoted = (name: string) => `"${name.replace(/"/g, '""')}"`;
 export interface RestoredImage { key: string; filePath: string; size: number }
 
@@ -74,7 +83,8 @@ export class ArtworkRepository {
     for (const table of ARTWORK_TABLES) {
       const columns = this.db.prepare(`PRAGMA table_info(${table})`).all() as Column[];
       const names = new Set(columns.map(column => column.name));
-      for (const row of records[table]) {
+      for (const source of records[table]) {
+        const row = artworkRow(table, source);
         if (Object.keys(row).some(key => !names.has(key)) || Object.keys(row).length !== names.size) throw new ArtworkArchiveError("归档字段与当前数据库版本不兼容");
         for (const column of columns) {
           const value = row[column.name];
@@ -126,7 +136,7 @@ export class ArtworkRepository {
         const existing = new Set(state.records[table].map(row => row.id));
         if (!replace && records[table].some(row => existing.has(row.id))) throw new ArtworkArchiveError("存在同 ID 数据，需要明确确认替换", 409);
         for (const source of records[table]) {
-          const row = { ...source };
+          const row = artworkRow(table, source);
           if (table === "tasks") {
             if (["image_queue_paused", "deep_review_paused"].includes(String(row.status))) row.status = row.script ? "script_ready" : "failed";
             if (object(row.script) && Array.isArray(row.script.panels)) {

@@ -2,12 +2,13 @@ import { NextRequest, NextResponse } from "next/server";
 import { getAllSeriesList, upsertSeries } from "@/lib/server/db";
 import type { Series } from "@/lib/series";
 import { isJsonObject, parseJsonObject, validateSeriesSnapshot } from "@/lib/server/requestValidation";
+import { fileRefsToUrls } from "@/lib/server/imageExtractor";
 
 /** GET /api/series — 获取所有连载 */
 export async function GET() {
   try {
     const seriesList = getAllSeriesList();
-    return NextResponse.json(seriesList);
+    return NextResponse.json(fileRefsToUrls(seriesList));
   } catch (error) {
     console.error("[API /series GET]", error);
     return NextResponse.json(

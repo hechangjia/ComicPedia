@@ -46,7 +46,7 @@ const EXAMPLE_POEMS = [
   { text: "黑夜给了我黑色的眼睛，我却用它寻找光明。", genre: "modern" as PoetryGenre, name: "一代人", author: "顾城", era: "当代（1949至今）" },
 ];
 
-export function PoetryForm({ initialContent = "", initialStyle, seriesId, initialPanelCount, initialCompanionStyle, initialStylePairingMode, initialGenre }: CreationFormProps){
+export function PoetryForm({ initialContent = "", initialGenre, ...defaults }: CreationFormProps) {
   // 诗词特有状态
   const [content, setContent] = useState(initialContent);
   const [title, setTitle] = useState("");
@@ -58,18 +58,14 @@ export function PoetryForm({ initialContent = "", initialStyle, seriesId, initia
   const form = useContentForm(
     {
       contentType: "poetry",
-      seriesId,
-      initialStyle,
-      initialPanelCount,
-      initialCompanionStyle,
-      initialStylePairingMode,
+      ...defaults,
       defaultStyle: "inkwash",
       maxPanelCount: 30,
       emptyInputMessage: "请输入诗词内容",
     },
     useCallback(() => content, [content]),
   );
-const getDraftInputText = form.getDraftInputText;
+  const getDraftInputText = form.getDraftInputText;
 
   // 恢复草稿文本
   useEffect(() => {

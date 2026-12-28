@@ -21,17 +21,13 @@ const EXAMPLE_TOPICS = [
   "独居女生安全指南",
 ];
 
-export function XhsForm({ initialTopic = "", initialStyle, seriesId, initialPanelCount, initialCompanionStyle, initialStylePairingMode }: CreationFormProps) {
+export function XhsForm({ initialTopic = "", ...defaults }: CreationFormProps) {
   const [topic, setTopic] = useState(initialTopic);
 
   const form = useContentForm(
     {
       contentType: "xiaohongshu",
-      seriesId,
-      initialStyle,
-      initialPanelCount,
-      initialCompanionStyle,
-      initialStylePairingMode,
+      ...defaults,
       defaultStyle: "infographic",
       maxPanelCount: 20,
       emptyInputMessage: "请先输入内容，再生成参考图",

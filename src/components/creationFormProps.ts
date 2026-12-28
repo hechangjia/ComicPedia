@@ -3,6 +3,7 @@ import type { ComicStyle, NovelGenre, PoetryGenre, StylePairingMode } from "@/li
 export interface CreationFormProps {
   initialTopic?: string;
   initialContent?: string;
+  fromTemplate?: boolean;
   initialStyle?: ComicStyle;
   initialCompanionStyle?: ComicStyle;
   initialStylePairingMode?: StylePairingMode;

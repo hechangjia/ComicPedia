@@ -45,6 +45,8 @@ export interface ContentFormConfig {
   emptyInputMessage: string;
   /** Optional series association supplied by the creation route. */
   seriesId?: string;
+  /** A newly selected template takes precedence over saved visual settings. */
+  fromTemplate?: boolean;
   /** Style seeded by a series or a template. */
   initialStyle?: ComicStyle;
   initialCompanionStyle?: ComicStyle;
@@ -175,13 +177,18 @@ export function useContentForm(
   // A mode change can also clear its companion in the same event. Flush a
   // single snapshot after React has committed all changes from that event.
   const flushStyleDraft = useRef(false);
+  const styleSnapshotRef = useRef({ style, companionStyle, stylePairingMode });
+  useEffect(() => {
+    styleSnapshotRef.current = { style, companionStyle, stylePairingMode };
+  }, [companionStyle, style, stylePairingMode]);
   const setStyle = useCallback((nextStyle: ComicStyle) => {
-    const next = swapPrimaryCompanion({ style, companionStyle, stylePairingMode }, nextStyle);
+    const current = styleSnapshotRef.current;
+    const next = swapPrimaryCompanion(current, nextStyle);
     styleSourceRef.current = "explicit";
     setStyleState(next.style);
     setCompanionStyleState(next.companionStyle);
     flushStyleDraft.current = true;
-  }, [companionStyle, style, stylePairingMode]);
+  }, []);
 
   const setCompanionStyle = useCallback((nextCompanion: ComicStyle | undefined) => {
     styleSourceRef.current = "explicit";
@@ -217,13 +224,13 @@ export function useContentForm(
       if (typeof draft !== "object" || draft === null) return;
       const timer = setTimeout(() => {
         const normalized = normalizeStyleSelection(draft);
-        if (normalized.style) {
+        if (!config.fromTemplate && normalized.style) {
           styleSourceRef.current = "explicit";
           setStyleState(normalized.style);
           setCompanionStyleState(normalized.companionStyle);
           setStylePairingModeState(normalized.stylePairingMode);
         }
-        if (config.initialPanelCount === undefined) {
+        if (!config.fromTemplate && config.initialPanelCount === undefined) {
           if (draft.panelCount === null || Number.isSafeInteger(draft.panelCount)) setPanelCount(draft.panelCount);
           if (typeof draft.customPanelCount === "string") setCustomPanelCount(draft.customPanelCount);
         }
@@ -235,7 +242,7 @@ export function useContentForm(
     } catch {
       // 草稿损坏，忽略
     }
-  }, [DRAFT_KEY, config.initialCompanionStyle, config.initialPanelCount, config.initialStyle, config.initialStylePairingMode]);
+  }, [DRAFT_KEY, config.fromTemplate, config.initialPanelCount]);
 
   // Flush the current snapshot on reload, never a draft already cleared on submit.
   const draftTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);

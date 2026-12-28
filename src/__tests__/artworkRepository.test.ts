@@ -114,3 +114,19 @@ it("preserves completed repair history rather than dropping all execution metada
   repo.restore(records,[],repo.preview(records).revision,true);
   expect(repo.snapshot().records.tasks[0].metadata).toEqual(records.tasks[0].metadata);
 });
+
+it("restores pre-pairing archives and clears newer settings on explicit replacement", () => {
+  const records = repo.snapshot().records;
+  const series = records.series[0];
+  delete series.companion_style;
+  delete series.style_pairing_mode;
+  delete series.seed;
+  db.prepare("UPDATE series SET companion_style='cartoon', style_pairing_mode='supporting', seed=13").run();
+  const preview = repo.preview(records);
+  repo.restore(records, [], preview.revision, true);
+  expect(repo.snapshot().records.series[0]).toMatchObject({
+    style: "anime", companion_style: null, style_pairing_mode: null, seed: null,
+  });
+  delete series.style;
+  expect(() => repo.preview(records)).toThrow("不兼容");
+});

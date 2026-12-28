@@ -24,18 +24,14 @@ const EXAMPLE_TOPICS = [
   "蜜蜂怎么采蜜",
 ];
 
-export function ScienceForm({ initialTopic = "", initialStyle, seriesId, initialPanelCount, initialCompanionStyle, initialStylePairingMode }: CreationFormProps) {
+export function ScienceForm({ initialTopic = "", ...defaults }: CreationFormProps) {
   const [topic, setTopic] = useState(initialTopic);
   const [showAdvanced, setShowAdvanced] = useState(false);
 
   const form = useContentForm(
     {
       contentType: "science",
-      seriesId,
-      initialStyle,
-      initialPanelCount,
-      initialCompanionStyle,
-      initialStylePairingMode,
+      ...defaults,
       defaultStyle: "flat",
       showGuideCharacterToggle: true,
       defaultAllowGuideCharacter: false,

@@ -57,7 +57,7 @@ const EXAMPLE_NOVELS = [
   },
 ];
 
-export function NovelForm({ initialContent = "", initialStyle, seriesId, initialPanelCount, initialCompanionStyle, initialStylePairingMode, initialGenre }: CreationFormProps) {
+export function NovelForm({ initialContent = "", initialGenre, ...defaults }: CreationFormProps) {
   // 小说特有状态
   const [content, setContent] = useState(initialContent);
   const [title, setTitle] = useState("");
@@ -68,11 +68,7 @@ export function NovelForm({ initialContent = "", initialStyle, seriesId, initial
   const form = useContentForm(
     {
       contentType: "novel",
-      seriesId,
-      initialStyle,
-      initialPanelCount,
-      initialCompanionStyle,
-      initialStylePairingMode,
+      ...defaults,
       defaultStyle: "manga",
       maxPanelCount: 30,
       emptyInputMessage: "请先输入小说片段，再生成参考图",

@@ -71,7 +71,13 @@ export async function updatePanel(
   if (updates.scene !== undefined) panel.scene = updates.scene;
   if (updates.dialogue !== undefined) panel.dialogue = updates.dialogue;
   if (updates.imagePrompt !== undefined) panel.imagePrompt = updates.imagePrompt;
-  if (updates.styleOverride !== undefined) panel.styleOverride = updates.styleOverride;
+  // `styleOverride: undefined` is an explicit request to restore the panel to
+  // the global style. Check property presence so omitted fields remain
+  // untouched while the editor's "继承全局" action can clear old overrides.
+  if (Object.prototype.hasOwnProperty.call(updates, "styleOverride")) {
+    if (updates.styleOverride === undefined) delete panel.styleOverride;
+    else panel.styleOverride = updates.styleOverride;
+  }
 
   task.updatedAt = new Date();
   await saveTask(task);

@@ -82,3 +82,19 @@ test("applies the saved series style pair after the series loads", async ({ page
     style: "lianhuanhua", companionStyle: "inkwash", stylePairingMode: "supporting",
   });
 });
+
+test("applies an explicit template ahead of a draft and keeps it within its own content type", async ({ page }) => {
+  await page.goto("/create?mode=novel");
+  await page.getByRole("button", { name: /水彩风格/ }).first().click();
+  await page.getByText("需要灵感？从模板或推荐主题开始").click();
+  await page.getByRole("button", { name: /从模板开始/ }).click();
+  await page.getByText("古历史·长安风云", { exact: true }).click();
+  await expect(page.getByPlaceholder(/粘贴小说中的精彩片段/)).toHaveValue(/唐代长安城/);
+  const primary = page.getByRole("group", { name: "选择主画风" });
+  const companion = page.getByRole("group", { name: "选择第二种画风" });
+  await expect(primary.getByRole("button", { name: /水墨风格/ })).toHaveAttribute("aria-pressed", "true");
+  await expect(companion.getByRole("button", { name: /连环画/ })).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("button", { name: "诗词漫画", exact: true }).click();
+  await expect(page.getByPlaceholder("输入完整诗词或小说片段...")).toHaveValue("");
+  await expect(page.getByRole("button", { name: "单风格" })).toHaveAttribute("aria-pressed", "true");
+});

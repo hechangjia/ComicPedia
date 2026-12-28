@@ -158,4 +158,16 @@ describe("panelManager regeneratePanel", () => {
     expect(saved.script?.panels[0].status).toBe("failed");
     expect(saved.script?.panels[0].imageUrl).toBe("data:image/png;base64,previous");
   });
+
+  it("clears a persisted panel style override when restoring the global style", async () => {
+    const task = makeTask();
+    task.script!.panels[0].styleOverride = "noir";
+    getTaskMock.mockResolvedValueOnce(task);
+
+    const { updatePanel } = await import("@/lib/client/panelManager");
+    await updatePanel("task-panel", 0, { styleOverride: undefined });
+
+    expect(task.script?.panels[0].styleOverride).toBeUndefined();
+    expect(saveTaskMock).toHaveBeenCalledWith(task);
+  });
 });

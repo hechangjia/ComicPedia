@@ -29,6 +29,19 @@ describe("/api/series route", () => {
     ]);
   });
 
+  it("converts local cover references to browser image URLs", async () => {
+    getAllSeriesListMock.mockReturnValue([
+      { id: "series-1", title: "Thunder", coverUrl: "file://cover-key", episodes: [] },
+    ]);
+
+    const { GET } = await import("@/app/api/series/route");
+    const response = await GET();
+
+    await expect(response.json()).resolves.toEqual([
+      { id: "series-1", title: "Thunder", coverUrl: "/api/images/cover-key", episodes: [] },
+    ]);
+  });
+
   it("requires series.id on create", async () => {
     const { POST } = await import("@/app/api/series/route");
     const request = new NextRequest("http://localhost:3000/api/series", {

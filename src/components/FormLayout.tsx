@@ -10,7 +10,8 @@ import { ScienceForm } from "@/components/ScienceForm";
 import { TemplatePanel } from "@/components/TemplatePanel";
 import { InspirationSquare } from "@/components/InspirationSquare";
 import { Spinner } from "@/components/ui/Spinner";
-import type { ComicStyle, ContentType } from "@/lib/types";
+import type { ContentType } from "@/lib/types";
+import type { CreationFormProps } from "./creationFormProps";
 import type { ComicTemplate } from "@/lib/config/templates";
 import { getSeries } from "@/lib/client/db";
 import { formatStyleSelection } from "@/lib/config/styleSelection";
@@ -58,7 +59,6 @@ export function FormLayout({ defaultTab = "wikipedia" }: FormLayoutProps) {
   const requestedTab = findTab(searchParams.get("mode"));
   const seriesParam = searchParams.get("series") || undefined;
   const topicParam = searchParams.get("topic") ?? "";
-  const routeKey = JSON.stringify([seriesParam, topicParam]);
   const [seriesResult, setSeriesResult] = useState<{ id: string; series?: Series } | null>(null);
   const seriesLoaded = seriesResult?.id === seriesParam;
   const seriesInfo = seriesLoaded ? seriesResult?.series : undefined;
@@ -69,15 +69,31 @@ export function FormLayout({ defaultTab = "wikipedia" }: FormLayoutProps) {
     router.replace(`/create?${params.toString()}`, { scroll: false });
   }, [router, searchParams]);
 
-  const [seed, setSeed] = useState<{ routeKey: string; topic: string; style?: ComicStyle; companionStyle?: ComicStyle; stylePairingMode?: "single" | "supporting" | "contrast"; genre?: ComicTemplate["genre"]; panelCount?: number; version: number } | null>(null);
+  // A template belongs to its own input type. Keep the seed across the tab
+  // navigation triggered by selecting it, then apply it only on that tab.
+  const routeKey = JSON.stringify([seriesParam, topicParam]);
+  const [seed, setSeed] = useState<{
+    routeKey: string;
+    topic: string;
+    template?: ComicTemplate;
+    version: number;
+  } | null>(null);
   const currentSeed = seed?.routeKey === routeKey ? seed : null;
   const formKey = JSON.stringify([routeKey, currentSeed?.version]);
-  const initialTopic = currentSeed?.topic ?? topicParam;
-  const initialStyle = currentSeed?.style ?? seriesInfo?.style;
-  const initialPanelCount = currentSeed?.panelCount;
-  const initialCompanionStyle = currentSeed?.style ? currentSeed.companionStyle : seriesInfo?.companionStyle;
-  const initialStylePairingMode = currentSeed?.style ? currentSeed.stylePairingMode : seriesInfo?.stylePairingMode;
-  const initialGenre = currentSeed?.genre;
+  const seedForActiveTab = currentSeed && (!currentSeed.template || findTab(currentSeed.template.contentType) === activeTab)
+    ? currentSeed : null;
+  const initialTopic = seedForActiveTab?.topic ?? topicParam;
+  const template = seedForActiveTab?.template;
+  const defaults = template ?? seriesInfo;
+  const formProps: CreationFormProps = {
+    seriesId: seriesParam,
+    initialStyle: defaults?.style,
+    initialCompanionStyle: defaults?.companionStyle,
+    initialStylePairingMode: defaults?.stylePairingMode,
+    initialGenre: template?.genre,
+    initialPanelCount: template?.panelCount,
+    fromTemplate: Boolean(template),
+  };
 
   useEffect(() => {
     if (!seriesParam) return;
@@ -94,7 +110,7 @@ export function FormLayout({ defaultTab = "wikipedia" }: FormLayoutProps) {
   const handleTemplateSelect = useCallback((template: ComicTemplate) => {
     const tab = findTab(template.contentType);
     if (tab) selectTab(tab);
-    setSeed((previous) => ({ routeKey, topic: template.topic, style: template.style, companionStyle: template.companionStyle, stylePairingMode: template.stylePairingMode, genre: template.genre, panelCount: template.panelCount, version: (previous?.version ?? 0) + 1 }));
+    setSeed(previous => ({ routeKey, topic: template.topic, template, version: (previous?.version ?? 0) + 1 }));
   }, [routeKey, selectTab, setSeed]);
 
   const handleInspirationSelect = useCallback((topic: string) => {
@@ -163,11 +179,11 @@ export function FormLayout({ defaultTab = "wikipedia" }: FormLayoutProps) {
         </p>
       ) : (
         <>
-          {activeTab === "wikipedia" && <WikipediaForm key={`wiki-${formKey}`} initialTopic={initialTopic} initialStyle={initialStyle} seriesId={seriesParam} initialPanelCount={initialPanelCount} initialCompanionStyle={initialCompanionStyle} initialStylePairingMode={initialStylePairingMode} initialGenre={initialGenre} />}
-          {activeTab === "science" && <ScienceForm key={`science-${formKey}`} initialTopic={initialTopic} initialStyle={initialStyle} seriesId={seriesParam} initialPanelCount={initialPanelCount} initialCompanionStyle={initialCompanionStyle} initialStylePairingMode={initialStylePairingMode} initialGenre={initialGenre} />}
-          {activeTab === "poetry" && <PoetryForm key={`poetry-${formKey}`} initialContent={initialTopic} initialStyle={initialStyle} seriesId={seriesParam} initialPanelCount={initialPanelCount} initialCompanionStyle={initialCompanionStyle} initialStylePairingMode={initialStylePairingMode} initialGenre={initialGenre} />}
-          {activeTab === "novel" && <NovelForm key={`novel-${formKey}`} initialContent={initialTopic} initialStyle={initialStyle} seriesId={seriesParam} initialPanelCount={initialPanelCount} initialCompanionStyle={initialCompanionStyle} initialStylePairingMode={initialStylePairingMode} initialGenre={initialGenre} />}
-          {activeTab === "xiaohongshu" && <XhsForm key={`xhs-${formKey}`} initialTopic={initialTopic} initialStyle={initialStyle} seriesId={seriesParam} initialPanelCount={initialPanelCount} initialCompanionStyle={initialCompanionStyle} initialStylePairingMode={initialStylePairingMode} initialGenre={initialGenre} />}
+          {activeTab === "wikipedia" && <WikipediaForm key={`wiki-${formKey}`} initialTopic={initialTopic} {...formProps} />}
+          {activeTab === "science" && <ScienceForm key={`science-${formKey}`} initialTopic={initialTopic} {...formProps} />}
+          {activeTab === "poetry" && <PoetryForm key={`poetry-${formKey}`} initialContent={initialTopic} {...formProps} />}
+          {activeTab === "novel" && <NovelForm key={`novel-${formKey}`} initialContent={initialTopic} {...formProps} />}
+          {activeTab === "xiaohongshu" && <XhsForm key={`xhs-${formKey}`} initialTopic={initialTopic} {...formProps} />}
         </>
       )}
     </div>

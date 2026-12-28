@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getSeriesById, upsertSeries, deleteSeries } from "@/lib/server/db";
 import type { Series } from "@/lib/series";
 import { isJsonObject, parseJsonObject, validateSeriesSnapshot } from "@/lib/server/requestValidation";
+import { fileRefsToUrls } from "@/lib/server/imageExtractor";
 
 interface RouteParams {
   params: Promise<{ id: string }>;
@@ -15,7 +16,7 @@ export async function GET(_request: NextRequest, { params }: RouteParams) {
     if (!series) {
       return NextResponse.json({ error: "连载不存在" }, { status: 404 });
     }
-    return NextResponse.json(series);
+    return NextResponse.json(fileRefsToUrls(series));
   } catch (error) {
     console.error("[API /series/[id] GET]", error);
     return NextResponse.json(

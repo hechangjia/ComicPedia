@@ -46,7 +46,7 @@ const EXAMPLE_TOPICS = [
   "人工智能",
 ];
 
-export function WikipediaForm({ initialTopic = "", initialStyle, seriesId, initialPanelCount, initialCompanionStyle, initialStylePairingMode }: CreationFormProps) {
+export function WikipediaForm({ initialTopic = "", ...defaults }: CreationFormProps) {
   const [searchQuery, setSearchQuery] = useState(initialTopic);
   const [lang, setLang] = useState("zh");
   const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
@@ -69,11 +69,7 @@ export function WikipediaForm({ initialTopic = "", initialStyle, seriesId, initi
   const form = useContentForm(
     {
       contentType: "wikipedia",
-      seriesId,
-      initialStyle,
-      initialPanelCount,
-      initialCompanionStyle,
-      initialStylePairingMode,
+      ...defaults,
       defaultStyle: "flat",
       showGuideCharacterToggle: true,
       defaultAllowGuideCharacter: false,
