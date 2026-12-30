@@ -404,7 +404,7 @@ describe("page navigation render", () => {
 
     expect(html).not.toContain("shadow-sm text-foreground\">编辑");
     expect(html).toContain("阅读</button>");
-    expect(html).toContain("播放</button>");
+    expect(html).toContain("动画</button>");
   });
 
   it("defaults image queue paused tasks to read view instead of edit grid", () => {
@@ -561,7 +561,7 @@ describe("page navigation render", () => {
     expect(html).toContain("绘制漫画图片...");
     expect(html).toContain("图片生成");
     expect(html).not.toContain("阅读</button>");
-    expect(html).not.toContain("播放</button>");
+    expect(html).not.toContain("动画</button>");
   });
 
   it("keeps read and play view toggles available while deep review is paused", () => {
@@ -575,7 +575,7 @@ describe("page navigation render", () => {
 
     expect(html).not.toContain("shadow-sm text-foreground\">编辑");
     expect(html).toContain("阅读</button>");
-    expect(html).toContain("播放</button>");
+    expect(html).toContain("动画</button>");
   });
 
   it("defaults deep review paused tasks to read view instead of edit grid", () => {
@@ -619,7 +619,7 @@ describe("page navigation render", () => {
     expect(html).not.toContain("Regenerate Script");
     expect(html).toContain("暂停队列");
     expect(html).not.toContain("阅读</button>");
-    expect(html).not.toContain("播放</button>");
+    expect(html).not.toContain("动画</button>");
   });
 
   it("does not expose read-play toggles while deep review is running", () => {
@@ -632,7 +632,7 @@ describe("page navigation render", () => {
     const html = renderToStaticMarkup(React.createElement(ResultPage));
 
     expect(html).not.toContain("阅读</button>");
-    expect(html).not.toContain("播放</button>");
+    expect(html).not.toContain("动画</button>");
     expect(html).not.toContain("继续评审");
   });
 
@@ -955,7 +955,7 @@ describe("page navigation render", () => {
 
     expect(html).toContain("编辑</button>");
     expect(html).toContain("阅读</button>");
-    expect(html).toContain("播放</button>");
+    expect(html).toContain("动画</button>");
   });
 
   it("does not expose panel reorder affordances after completion", () => {
@@ -1054,6 +1054,6 @@ describe("page navigation render", () => {
 
     expect(html).toContain("编辑</button>");
     expect(html).toContain("阅读</button>");
-    expect(html).toContain("播放</button>");
+    expect(html).toContain("动画</button>");
   });
 });

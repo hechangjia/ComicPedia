@@ -1,9 +1,13 @@
 import { expect, test as base, type APIRequestContext, type Page } from "@playwright/test";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import type { GenerateTask, UserAPIConfigV2 } from "../src/lib/types";
 
-const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+const PANEL_PNGS = [
+  "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAEElEQVR4nGN4aWICRwzEcQAvQhURg5NSPwAAAABJRU5ErkJggg==",
+  "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAEElEQVR4nGPQvRQBRwzEcQArAhVx2tS5XwAAAABJRU5ErkJggg==",
+];
 const panels = [
   { id: 1, scene: "英雄站在桥边", dialogue: "风起了。", action: "standing by a bridge", shot: "wide shot" },
   { id: 2, scene: "英雄走入城门", dialogue: "我们出发。", action: "entering a city gate", shot: "close-up" },
@@ -86,7 +90,7 @@ const test = base.extend<{ provider: Provider }>({
         if (index === 1 && provider.failSecondImage) {
           return json(response, { error: "Offline image service unavailable" }, 503);
         }
-        return json(response, { data: [{ b64_json: PNG }] });
+        return json(response, { data: [{ b64_json: PANEL_PNGS[index] ?? PANEL_PNGS[0] }] });
       }
       return json(response, { error: "Unknown offline endpoint" }, 404);
     });
@@ -165,7 +169,7 @@ async function expectPersistedImages(page: Page) {
   }
 }
 
-test("creates a two-panel novel, saves both visual scores and renders PNG and PDF previews", async ({ page, request, provider }) => {
+test("creates a two-panel novel, previews publication files and exports playable WebM", async ({ page, request, provider }) => {
   const id = await createNovel(page);
   const task = await waitForTask(request, id, "completed");
   expect(provider.streams).toBe(1);
@@ -191,6 +195,66 @@ test("creates a two-panel novel, saves both visual scores and renders PNG and PD
     await dialog.getByRole("button", { name: "关闭", exact: true }).click();
   }
   expect(provider.imageRequests.toSorted()).toEqual([0, 1]);
+
+  // The completed result exposes AnimationPedia in simple mode as well.
+  await page.getByRole("button", { name: "动画", exact: true }).click();
+  const workbench = page.getByRole("region", { name: "AnimationPedia", exact: true });
+  const animationCanvas = workbench.getByRole("img", { name: "动画画布预览", exact: true });
+  await expect(animationCanvas).toBeVisible();
+  await workbench.getByLabel("画幅").selectOption("9:16");
+  await expect(animationCanvas).toHaveAttribute("width", "720");
+  await expect(animationCanvas).toHaveAttribute("height", "1280");
+  await workbench.getByLabel("每格时长").selectOption("1");
+  await workbench.getByLabel("转场").selectOption("cut");
+  await workbench.getByLabel("显示字幕").uncheck();
+
+  const seek = workbench.getByRole("slider", { name: "动画进度" });
+  await workbench.getByRole("button", { name: "下一格", exact: true }).click();
+  await expect(seek).toHaveValue("1000");
+  await seek.press("Home");
+  await expect(seek).toHaveValue("0");
+  await workbench.getByRole("button", { name: "播放", exact: true }).click();
+  await expect.poll(async () => Number(await seek.inputValue())).toBeGreaterThan(0);
+  await workbench.getByRole("button", { name: "暂停", exact: true }).click();
+
+  const exportButton = workbench.getByRole("button", { name: "导出 WebM", exact: true });
+  await exportButton.click();
+  await workbench.getByRole("button", { name: "取消导出", exact: true }).click();
+  await expect(workbench.getByRole("status")).toHaveText("已取消导出。");
+
+  const [download] = await Promise.all([page.waitForEvent("download"), exportButton.click()]);
+  expect(download.suggestedFilename()).toMatch(/\.webm$/);
+  const recorded = await readFile(await download.path());
+  const videoPath = "/animation-download-check.webm";
+  await page.route(`**${videoPath}`, (route) => route.fulfill({ contentType: "video/webm", body: recorded }));
+  const playback = await page.evaluate(async (videoPath) => {
+    const video = document.createElement("video");
+    video.muted = true;
+    video.src = videoPath;
+    const pixels = document.createElement("canvas");
+    pixels.width = pixels.height = 1;
+    const sample = pixels.getContext("2d")!;
+    const colors: string[] = [];
+    return await new Promise<{ dimensions: number[]; colors: string[] }>((resolve, reject) => {
+      const timeout = setTimeout(() => reject(new Error("Downloaded animation did not play through")), 8000);
+      let frameRequest = 0;
+      const sampleFrame = () => {
+        sample.drawImage(video, video.videoWidth / 2, video.videoHeight / 2, 1, 1, 0, 0, 1, 1);
+        const [red, green] = sample.getImageData(0, 0, 1, 1).data;
+        const color = red > 150 && red > green * 2 ? "red" : green > 150 && green > red * 2 ? "green" : "unknown";
+        if (colors.at(-1) !== color) colors.push(color);
+        frameRequest = video.requestVideoFrameCallback(sampleFrame);
+      };
+      video.addEventListener("ended", () => {
+        clearTimeout(timeout);
+        video.cancelVideoFrameCallback(frameRequest);
+        resolve({ dimensions: [video.videoWidth, video.videoHeight], colors });
+      }, { once: true });
+      frameRequest = video.requestVideoFrameCallback(sampleFrame);
+      void video.play().catch(reject);
+    });
+  }, videoPath);
+  expect(playback).toEqual({ dimensions: [720, 1280], colors: ["red", "green"] });
 });
 
 test("retries only the failed second panel and keeps the first panel file", async ({ page, request, provider }) => {

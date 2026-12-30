@@ -34,8 +34,8 @@ const QuizPanel = dynamic(() =>
 const RelatedTopicsPanel = dynamic(() =>
   import("@/components/result/RelatedTopicsPanel").then((m) => ({ default: m.RelatedTopicsPanel }))
 );
-const DynamicPlayer = dynamic(() =>
-  import("@/components/DynamicPlayer").then((m) => ({ default: m.DynamicPlayer }))
+const AnimationWorkbench = dynamic(() =>
+  import("@/components/AnimationWorkbench").then((m) => ({ default: m.AnimationWorkbench }))
 );
 
 interface CompletedViewProps {
@@ -146,7 +146,8 @@ export function CompletedView({
 
   const isDeepReviewRunning = task.status === "deep_review_running";
   const isDeepReviewPaused = task.status === "deep_review_paused";
-  const showViewToggle = !isSimpleMode && (task.status === "completed" || isDeepReviewPaused);
+  const showAnimation = task.status === "completed" || isDeepReviewPaused;
+  const showViewToggle = !isSimpleMode && showAnimation;
 
   return (
     <div className="space-y-6 sm:space-y-8">
@@ -209,6 +210,8 @@ export function CompletedView({
               阅读
             </button>
             <button
+              type="button"
+              aria-pressed={resolvedViewMode === "play"}
               onClick={() => setViewMode("play")}
               className={`px-3 py-1.5 rounded-md text-xs font-medium transition-all ${
                 resolvedViewMode === "play"
@@ -216,11 +219,21 @@ export function CompletedView({
                   : "text-muted-foreground hover:text-foreground"
               }`}
             >
-              播放
+              动画
             </button>
           </div>
         )}
 
+        {isSimpleMode && showAnimation && (
+          <button
+            type="button"
+            aria-pressed={resolvedViewMode === "play"}
+            onClick={() => setViewMode(resolvedViewMode === "play" ? "read" : "play")}
+            className="min-h-11 rounded-lg border px-3 text-sm font-medium hover:bg-muted"
+          >
+            {resolvedViewMode === "play" ? "返回阅读" : "动画"}
+          </button>
+        )}
         {/* 极简/高级模式切换 */}
         <button
           type="button"
@@ -323,7 +336,7 @@ export function CompletedView({
       {/* 主内容区 */}
       <SectionErrorBoundary name="漫画面板">
       {contentSurface === "play" ? (
-        <DynamicPlayer panels={task.script.panels} title={task.script.title} />
+        <AnimationWorkbench panels={task.script.panels} title={task.script.title} />
       ) : contentSurface === "script-editor" ? (
         <ScriptEditor script={task.script} onSave={handleScriptEditorSave} />
       ) : (

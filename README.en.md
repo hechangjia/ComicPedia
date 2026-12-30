@@ -28,6 +28,7 @@
 - **Agent Quality Loop** — Script self-repair Agent + quality scoring gate + intelligent retry strategy — automatic error correction at key pipeline stages
 - **Character Consistency** — Character library manages appearance descriptions and reference images, maintaining visual identity across panels
 - **Zero-Dependency Deployment** — SQLite + IndexedDB, no external database needed, one-command Docker start
+- **AnimationPedia Workbench** — Turn generated panels into motion comics with 18 style samples, camera motion, transitions, captions, aspect ratios, and browser WebM export
 
 ---
 
@@ -58,6 +59,8 @@
 ## Project Status TODO
 
 ### Done
+
+- [x] AnimationPedia storyboard playback and WebM export
 
 - [x] Support 5 content types: science, Wikipedia, poetry, novel, and Xiaohongshu
 - [x] Support 18 visual styles, previews, and style-specific prompt control

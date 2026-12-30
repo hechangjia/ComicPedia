@@ -20,8 +20,8 @@ import { SectionErrorBoundary } from "@/components/ui/SectionErrorBoundary";
 import { getResultContentSurface, resolveResultViewMode, type ResultViewMode } from "@/app/result/viewMode";
 import { Settings, Sparkles } from "lucide-react";
 
-const DynamicPlayer = dynamic(() =>
-  import("@/components/DynamicPlayer").then((m) => ({ default: m.DynamicPlayer }))
+const AnimationWorkbench = dynamic(() =>
+  import("@/components/AnimationWorkbench").then((m) => ({ default: m.AnimationWorkbench }))
 );
 
 const ReferenceImagePanel = dynamic(() =>
@@ -104,7 +104,9 @@ export function ScriptReadyView({
 
   const isQueueActive = task.status === "image_queue_running" || task.status === "calibrating" || task.status === "image_queue_paused";
 
-  const showViewToggle = !isSimpleMode && (task.status === "script_ready" || task.status === "image_queue_paused");
+  const canSwitchViews = task.status === "script_ready" || task.status === "image_queue_paused";
+  const showViewToggle = !isSimpleMode && canSwitchViews;
+  const showAnimation = canSwitchViews && panels.some(({ status, imageUrl }) => status === "completed" && imageUrl);
 
   return (
     <div className="space-y-6 sm:space-y-8">
@@ -142,6 +144,8 @@ export function ScriptReadyView({
                 阅读
               </button>
               <button
+                type="button"
+                aria-pressed={resolvedViewMode === "play"}
                 onClick={() => setViewMode("play")}
                 className={`px-3 py-1.5 rounded-md text-xs font-medium transition-all ${
                   resolvedViewMode === "play"
@@ -149,9 +153,19 @@ export function ScriptReadyView({
                     : "text-muted-foreground hover:text-foreground"
                 }`}
               >
-                播放
+                动画
               </button>
             </div>
+          )}
+          {isSimpleMode && showAnimation && (
+            <button
+              type="button"
+              aria-pressed={resolvedViewMode === "play"}
+              onClick={() => setViewMode(resolvedViewMode === "play" ? "read" : "play")}
+              className="min-h-11 rounded-lg border px-3 text-sm font-medium hover:bg-muted"
+            >
+              {resolvedViewMode === "play" ? "返回阅读" : "动画"}
+            </button>
           )}
           <button
             type="button"
@@ -244,7 +258,7 @@ export function ScriptReadyView({
       {/* 主内容 */}
       <SectionErrorBoundary name="漫画面板">
       {contentSurface === "play" ? (
-        <DynamicPlayer panels={task.script.panels} title={task.script.title} />
+        <AnimationWorkbench panels={task.script.panels} title={task.script.title} />
       ) : contentSurface === "script-editor" ? (
         <ScriptEditor script={task.script} onSave={handleScriptEditorSave} />
       ) : (

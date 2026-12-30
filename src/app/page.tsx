@@ -6,7 +6,7 @@ import Link from "next/link";
 import { Globe, FlaskConical, ScrollText, BookOpen, Smartphone, ArrowRight, Sparkles } from "lucide-react";
 import { getComicSummaries } from "@/lib/client/db";
 import { ComicStyle, TaskListItem } from "@/lib/types";
-import { STYLE_DESCRIPTIONS } from "@/lib/config/styles";
+import { STYLE_DESCRIPTIONS, STYLE_ORDER } from "@/lib/config/styles";
 import { formatDate } from "@/lib/utils";
 
 const CONTENT_TYPES = [
@@ -97,7 +97,7 @@ function HomeContent() {
             把知识变成<span className="text-teal">漫画</span>
           </h1>
           <p className="text-secondary-text text-sm sm:text-base mb-5 max-w-lg">
-            输入科普主题、古诗词或小说片段，AI 帮你生成分镜漫画。支持 12 种画面风格。
+            输入科普主题、古诗词或小说片段，AI 帮你生成分镜漫画。支持 {STYLE_ORDER.length} 种画面风格。
           </p>
           <div className="flex gap-3">
             <Link href="/create" className="inline-flex items-center gap-2 px-5 py-2.5 rounded-md bg-teal hover:opacity-90 text-white text-sm font-semibold shadow-sm transition-all hover:-translate-y-0.5 hover:shadow-md">

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { BookImage, Clock, Home, Image, Library, PlusCircle, Settings, Users } from "lucide-react";
+import { BookImage, Clock, Film, Home, Image, Library, PlusCircle, Settings, Users } from "lucide-react";
 import { ThemeToggle } from "@/components/ThemeToggle";
 
 const navigationItems = [
@@ -11,6 +11,7 @@ const navigationItems = [
   { href: "/gallery", icon: Image, label: "作品", placement: "both", showcase: true },
   { href: "/characters", icon: Users, label: "角色", placement: "both", showcase: true },
   { href: "/series", icon: Library, label: "连载", placement: "top", showcase: true },
+  { href: "/animation", icon: Film, label: "动画", placement: "top", showcase: true },
   { href: "/history", icon: Clock, label: "历史记录", placement: "top", showcase: false },
   { href: "/settings", icon: Settings, label: "设置", placement: "both", showcase: false },
 ] as const;

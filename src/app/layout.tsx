@@ -5,10 +5,11 @@ import { ServiceWorkerRegistrar } from "@/components/ServiceWorkerRegistrar";
 import { GlobalErrorBoundary } from "@/components/GlobalErrorBoundary";
 import { BottomTabBar, SiteHeader } from "@/components/AppNavigation";
 import { ToastProvider } from "@/components/ui/Toast";
+import { STYLE_ORDER } from "@/lib/config/styles";
 
 export const metadata: Metadata = {
   title: "ComicPedia - AI 漫画生成器",
-  description: "AI 驱动的漫画生成器：输入任意主题，自动生成完整漫画。支持科普、百科、诗词、小说、小红书，12 种画风自由组合。",
+  description: `AI 驱动的漫画生成器：输入任意主题，自动生成完整漫画。支持科普、百科、诗词、小说、小红书，${STYLE_ORDER.length} 种画风自由组合。`,
   manifest: "/manifest.json",
   icons: { icon: "/icon-192.png", apple: "/icon-192.png" },
   appleWebApp: {
